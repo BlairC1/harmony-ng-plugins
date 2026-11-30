@@ -5,6 +5,7 @@ connection is a Conn with .path, .send(text), .close() and .closed. on_open(conn
 the upgrade, on_text(conn, text) for every text frame. Pings are answered.
 Also: plugin helpers (start the plugin, send a datagram, read the status file, check()).
 """
+import tempfile
 import base64, hashlib, json, os, socket, ssl, subprocess, threading, time
 
 GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
@@ -126,6 +127,8 @@ class Plugin:
     def __init__(self, binary, work, pid, env_extra=None):
         os.makedirs(work, exist_ok=True)
         self.sock, self.pid = os.path.join(work, pid + '.sock'), pid
+        if len(self.sock.encode()) > 100:  # AF_UNIX paths end at 108 bytes: a deep work dir, a long id
+            self.sock = os.path.join(tempfile.mkdtemp(prefix='plg'), pid + '.sock')
         self.data = os.path.join(work, 'data')
         os.makedirs(self.data, exist_ok=True)
         self.status_path = '/tmp/plugins/%s.status' % pid
