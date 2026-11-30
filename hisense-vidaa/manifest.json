@@ -1,0 +1,263 @@
+{
+  "id": "hisense-vidaa",
+  "name": "Hisense VIDAA TV",
+  "version": "1.0.0",
+  "author": "Harmony-NG Community",
+  "description": "Control Hisense VIDAA TVs over the local network (the TV's MQTT broker, mutual TLS): remote keys with holds, inputs, apps, volume, discrete power from the TV's power state, Wake-on-LAN. Needs the VIDAA app's client certificate; pairs with the code the TV shows.",
+  "homepage": "https://github.com/iranl/harmony-ng-plugins/tree/main/hisense-vidaa",
+  "entrypoint": "bin/hisense_vidaa",
+  "requires_libs": [
+    "libbearssl.so.0"
+  ],
+  "files": [
+    "manifest.json",
+    "bin/hisense_vidaa"
+  ],
+  "pairing": {
+    "supported": true,
+    "type": "pin_display",
+    "title": "Pair Hisense VIDAA TV",
+    "button_label": "Pair with TV",
+    "description": "The TV shows a 4-digit code the first time the Hub connects.",
+    "host_label": "TV IP Address",
+    "instructions": "Save the device with the Client Certificate and Client Key first, turn the TV on, then press Pair with TV.",
+    "prompt": "Enter the 4-digit code shown on the TV:",
+    "pin_length": 4
+  },
+  "device_definition": {
+    "device_type": "hisensevidaa",
+    "display_name": "Hisense VIDAA TV",
+    "config_fields": [
+      {
+        "key": "host",
+        "label": "Hostname / IP Address",
+        "type": "string",
+        "placeholder": "192.168.1.70"
+      },
+      {
+        "key": "mac",
+        "label": "MAC Address (optional, for Wake-on-LAN)",
+        "type": "string",
+        "placeholder": "learned while the TV is on"
+      },
+      {
+        "key": "client_cert",
+        "label": "Client Certificate (PEM of the VIDAA app)",
+        "type": "string",
+        "placeholder": "-----BEGIN CERTIFICATE----- ..."
+      },
+      {
+        "key": "client_key",
+        "label": "Client Key (PEM of the VIDAA app)",
+        "type": "password",
+        "placeholder": "-----BEGIN PRIVATE KEY----- ..."
+      }
+    ],
+    "default_commands": [
+      {
+        "name": "PowerOn",
+        "keyCode": "PLUGIN:hisense-vidaa:PowerOn"
+      },
+      {
+        "name": "PowerOff",
+        "keyCode": "PLUGIN:hisense-vidaa:PowerOff"
+      },
+      {
+        "name": "PowerToggle",
+        "keyCode": "PLUGIN:hisense-vidaa:PowerToggle"
+      },
+      {
+        "name": "Connect",
+        "keyCode": "PLUGIN:hisense-vidaa:Connect"
+      },
+      {
+        "name": "Disconnect",
+        "keyCode": "PLUGIN:hisense-vidaa:Disconnect"
+      },
+      {
+        "name": "Home",
+        "keyCode": "PLUGIN:hisense-vidaa:Home"
+      },
+      {
+        "name": "Back",
+        "keyCode": "PLUGIN:hisense-vidaa:Back"
+      },
+      {
+        "name": "Exit",
+        "keyCode": "PLUGIN:hisense-vidaa:Exit"
+      },
+      {
+        "name": "Menu",
+        "keyCode": "PLUGIN:hisense-vidaa:Menu"
+      },
+      {
+        "name": "Select",
+        "keyCode": "PLUGIN:hisense-vidaa:Select"
+      },
+      {
+        "name": "DirectionUp",
+        "keyCode": "PLUGIN:hisense-vidaa:Up"
+      },
+      {
+        "name": "DirectionDown",
+        "keyCode": "PLUGIN:hisense-vidaa:Down"
+      },
+      {
+        "name": "DirectionLeft",
+        "keyCode": "PLUGIN:hisense-vidaa:Left"
+      },
+      {
+        "name": "DirectionRight",
+        "keyCode": "PLUGIN:hisense-vidaa:Right"
+      },
+      {
+        "name": "VolumeUp",
+        "keyCode": "PLUGIN:hisense-vidaa:VolumeUp"
+      },
+      {
+        "name": "VolumeDown",
+        "keyCode": "PLUGIN:hisense-vidaa:VolumeDown"
+      },
+      {
+        "name": "VolumeMute",
+        "keyCode": "PLUGIN:hisense-vidaa:VolumeMute"
+      },
+      {
+        "name": "Volume",
+        "keyCode": "PLUGIN:hisense-vidaa:Volume",
+        "range": [
+          0,
+          100
+        ]
+      },
+      {
+        "name": "ChannelUp",
+        "keyCode": "PLUGIN:hisense-vidaa:ChannelUp"
+      },
+      {
+        "name": "ChannelDown",
+        "keyCode": "PLUGIN:hisense-vidaa:ChannelDown"
+      },
+      {
+        "name": "Play",
+        "keyCode": "PLUGIN:hisense-vidaa:Play"
+      },
+      {
+        "name": "Pause",
+        "keyCode": "PLUGIN:hisense-vidaa:Pause"
+      },
+      {
+        "name": "Stop",
+        "keyCode": "PLUGIN:hisense-vidaa:Stop"
+      },
+      {
+        "name": "FastForward",
+        "keyCode": "PLUGIN:hisense-vidaa:FastForward"
+      },
+      {
+        "name": "Rewind",
+        "keyCode": "PLUGIN:hisense-vidaa:Rewind"
+      },
+      {
+        "name": "Info",
+        "keyCode": "PLUGIN:hisense-vidaa:Info"
+      },
+      {
+        "name": "Subtitle",
+        "keyCode": "PLUGIN:hisense-vidaa:Subtitle"
+      },
+      {
+        "name": "0",
+        "keyCode": "PLUGIN:hisense-vidaa:0"
+      },
+      {
+        "name": "1",
+        "keyCode": "PLUGIN:hisense-vidaa:1"
+      },
+      {
+        "name": "2",
+        "keyCode": "PLUGIN:hisense-vidaa:2"
+      },
+      {
+        "name": "3",
+        "keyCode": "PLUGIN:hisense-vidaa:3"
+      },
+      {
+        "name": "4",
+        "keyCode": "PLUGIN:hisense-vidaa:4"
+      },
+      {
+        "name": "5",
+        "keyCode": "PLUGIN:hisense-vidaa:5"
+      },
+      {
+        "name": "6",
+        "keyCode": "PLUGIN:hisense-vidaa:6"
+      },
+      {
+        "name": "7",
+        "keyCode": "PLUGIN:hisense-vidaa:7"
+      },
+      {
+        "name": "8",
+        "keyCode": "PLUGIN:hisense-vidaa:8"
+      },
+      {
+        "name": "9",
+        "keyCode": "PLUGIN:hisense-vidaa:9"
+      },
+      {
+        "name": "Red",
+        "keyCode": "PLUGIN:hisense-vidaa:Red"
+      },
+      {
+        "name": "Green",
+        "keyCode": "PLUGIN:hisense-vidaa:Green"
+      },
+      {
+        "name": "Yellow",
+        "keyCode": "PLUGIN:hisense-vidaa:Yellow"
+      },
+      {
+        "name": "Blue",
+        "keyCode": "PLUGIN:hisense-vidaa:Blue"
+      },
+      {
+        "name": "HDMI 1",
+        "keyCode": "PLUGIN:hisense-vidaa:HDMI 1"
+      },
+      {
+        "name": "HDMI 2",
+        "keyCode": "PLUGIN:hisense-vidaa:HDMI 2"
+      },
+      {
+        "name": "HDMI 3",
+        "keyCode": "PLUGIN:hisense-vidaa:HDMI 3"
+      },
+      {
+        "name": "HDMI 4",
+        "keyCode": "PLUGIN:hisense-vidaa:HDMI 4"
+      },
+      {
+        "name": "TV",
+        "keyCode": "PLUGIN:hisense-vidaa:TV"
+      },
+      {
+        "name": "Netflix",
+        "keyCode": "PLUGIN:hisense-vidaa:app:netflix"
+      },
+      {
+        "name": "YouTube",
+        "keyCode": "PLUGIN:hisense-vidaa:app:youtube"
+      },
+      {
+        "name": "Prime Video",
+        "keyCode": "PLUGIN:hisense-vidaa:app:prime"
+      },
+      {
+        "name": "Disney+",
+        "keyCode": "PLUGIN:hisense-vidaa:app:disney"
+      }
+    ]
+  }
+}

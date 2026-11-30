@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+"""hisense-vidaa against a fake VIDAA TV: an MQTT 3.1.1 broker over mutual TLS on 127.0.0.1
+(VIDAA_PORT) that wants the client certificate, checks the time-based login, shows a 4-digit
+code, issues and refreshes tokens, and answers gettvinfo, applist and the commands.
+Usage: test_fake_vidaa.py <bin> <work>"""
+import hashlib, json, os, queue, socket, ssl, subprocess, sys, threading, time
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scripts'))
+from fake_ws import Plugin, check, failures, make_cert, wait_for  # noqa: E402
+
+BIN, WORK = sys.argv[1], sys.argv[2]
+PORT = int(os.environ.get('VIDAA_PORT', '36669'))
+HOST = '127.0.0.1'
+CODE = 4321
+XOR = 0x569814772b03a968
+PATTERN = '38D65DC30F45109A369A86FCE866A85B'
+
+
+def md5(s):
+    return hashlib.md5(s.encode()).hexdigest().upper()
+
+
+def modern_password(ts):
+    rem = sum(int(d) for d in str(ts)) % 10
+    return md5('%d$%s' % (ts, md5('his%dh!i@s#$v%%i^d&a*a' % rem)[:6]))
+
+
+class TV:
+    on = True
+    tokens = {'access': None, 'refresh': None}
+    issued = 0
+    logins = []          # (client, user, kind) of accepted CONNECTs
+    refused = 0
+    published = queue.Queue()   # (action, payload) from the plugin
+    pings = 0
+    conns = []
+    bad_topics = []
+
+
+def enc_len(n):
+    out = b''
+    while True:
+        b = n % 128
+        n //= 128
+        out += bytes([b | 128 if n else b])
+        if not n:
+            return out
+
+
+def mstr(s):
+    b = s.encode()
+    return len(b).to_bytes(2, 'big') + b
+
+
+def publish(conn, topic, payload):
+    body = mstr(topic) + (payload.encode() if isinstance(payload, str) else json.dumps(payload).encode())
+    conn.sendall(b'\x30' + enc_len(len(body)) + body)
+
+
+def read_exact(f, n):
+    b = f.read(n)
+    if len(b) != n:
+        raise EOFError
+    return b
+
+
+def serve(raw):
+    try:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(*make_cert(WORK, 'tv'))
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        ctx.load_verify_locations(cafile=os.path.join(WORK, 'vidaa_client.pem'))
+        s = ctx.wrap_socket(raw, server_side=True)
+    except (ssl.SSLError, OSError):
+        raw.close()
+        return
+    TV.conns.append(s)
+    f = s.makefile('rb')
+    client = None
+    try:
+        while True:
+            h = read_exact(f, 1)[0]
+            n, mul = 0, 1
+            while True:
+                c = read_exact(f, 1)[0]
+                n += (c & 127) * mul
+                mul *= 128
+                if not c & 128:
+                    break
+            body = read_exact(f, n) if n else b''
+            t = h >> 4
+            if t == 1:   # CONNECT: client id, user name, password
+                o = 10
+
+                def field():
+                    nonlocal o
+                    ln = int.from_bytes(body[o:o + 2], 'big')
+                    v = body[o + 2:o + 2 + ln].decode()
+                    o += 2 + ln
+                    return v
+                cid, user, pw = field(), field(), field()
+                uuid = cid.split('$')[0]
+                kind = None
+                if cid != '%s$his$%s_vidaacommon_001' % (uuid, md5('%s$%s' % (PATTERN, uuid))[:6]):
+                    kind = None
+                elif pw and pw == TV.tokens['access']:
+                    kind = 'access'
+                elif pw and pw == TV.tokens['refresh']:
+                    kind = 'refresh'
+                else:
+                    ts = int(user.split('$')[1]) ^ XOR
+                    if abs(ts - time.time()) < 120 and pw == modern_password(ts):
+                        kind = 'login'
+                if kind:
+                    client = cid
+                    TV.logins.append((cid, user, kind))
+                    s.sendall(b'\x20\x02\x00\x00')
+                else:
+                    TV.refused += 1
+                    s.sendall(b'\x20\x02\x00\x05')
+                    s.close()
+                    return
+            elif t == 8:  # SUBSCRIBE
+                s.sendall(b'\x90\x03' + body[:2] + b'\x00')
+            elif t == 12:  # PINGREQ
+                TV.pings += 1
+                s.sendall(b'\xd0\x00')
+            elif t == 14:
+                s.close()
+                return
+            elif t == 3:
+                ln = int.from_bytes(body[:2], 'big')
+                topic = body[2:2 + ln].decode()
+                payload = body[2 + ln:].decode()
+                # the exact topics the TV listens on: /remoteapp/tv/<service>/<client>/actions/<a>,
+                # and /remoteapp/tv/platform_service/<client>/data/gettoken
+                parts = topic.split('/')
+                if parts[:3] != ['', 'remoteapp', 'tv'] or parts[4] != client or len(parts) != 7 or \
+                        parts[5] not in ('actions', 'data') or (parts[5] == 'data') != (parts[6] == 'gettoken'):
+                    TV.published.put(('bad-topic', topic))
+                    TV.bad_topics.append(topic)
+                    continue
+                action = parts[6] if parts[5] == 'actions' else 'data/' + parts[6]
+                TV.published.put((action, payload))
+                mob = '/remoteapp/mobile/%s/' % client
+                if action == 'vidaa_app_connect':
+                    publish(s, mob + 'ui_service/data/authentication', '')
+                    publish(s, mob + 'ui_service/data/vidaa_app_connect', {'connect_result': 1})
+                elif action == 'authenticationcode':
+                    publish(s, mob + 'ui_service/data/authenticationcode',
+                            {'result': 1 if json.loads(payload)['authNum'] == CODE else 0})
+                elif action == 'data/gettoken':
+                    rt = json.loads(payload)['refreshtoken']
+                    if rt == '' or rt == TV.tokens['refresh']:
+                        TV.issued += 1
+                        # long tokens (JWT-like), and the JSON spaced around the colons
+                        TV.tokens = {'access': 'AT%d.' % TV.issued + 'a' * 1100, 'refresh': 'RT%d.' % TV.issued + 'r' * 1100}
+                        publish(s, mob + 'platform_service/data/tokenissuance', json.dumps({
+                            'accesstoken': TV.tokens['access'], 'refreshtoken': TV.tokens['refresh'],
+                            'accesstoken_duration_day': 7, 'refreshtoken_duration_day': 30},
+                            separators=(', ', ' : ')))
+                elif action == 'gettvinfo':
+                    publish(s, mob + 'platform_service/data/gettvinfo', json.dumps(
+                            {'fake_sleep': 1, 'fake_sleep_state': 1 if TV.on else 0}, separators=(', ', ' : ')))
+                elif action == 'applist':
+                    publish(s, mob + 'ui_service/data/applist', [
+                        {'appId': '7', 'name': 'Plex', 'url': 'plex', 'httpIcon': 'http://x/plex.png'},
+                        {'appId': '12', 'name': 'ABC iview', 'url': 'https://iview'}])
+                elif action == 'sendkey' and payload == 'KEY_POWER':
+                    TV.on = not TV.on
+    except (EOFError, OSError, ssl.SSLError):
+        pass
+
+
+def accept_loop(srv):
+    while True:
+        raw, _ = srv.accept()
+        threading.Thread(target=serve, args=(raw,), daemon=True).start()
+
+
+def got(timeout=2.0):
+    try:
+        return TV.published.get(timeout=timeout)
+    except queue.Empty:
+        return None
+
+
+def drain():
+    while not TV.published.empty():
+        TV.published.get()
+
+
+def expect(name, action, payload=None, timeout=3.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        g = got(end - time.time())
+        if g is None:
+            break
+        if g[0] == action and (payload is None or g[1] == payload):
+            check(name, True)
+            return g
+    check(name + ' (%s %s not seen)' % (action, payload), False)
+    return None
+
+
+def nothing(name, action, timeout=1.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        g = got(end - time.time())
+        if g and g[0] == action:
+            check(name + ' (%s sent: %s)' % (action, g[1]), False)
+            return
+    check(name, True)
+
+
+def main():
+    os.makedirs(WORK, exist_ok=True)
+    # the "VIDAA app" client certificate the TV wants
+    cert, key = make_cert(WORK, 'vidaa_client')
+    cert_pem, key_pem = open(cert).read(), open(key).read()
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind((HOST, PORT))
+    srv.listen(8)
+    threading.Thread(target=accept_loop, args=(srv,), daemon=True).start()
+
+    p = Plugin(BIN, WORK, 'hisense-vidaa')
+    cfg = {'host': HOST}
+    try:
+        print('[*] before pairing')
+        p.send('DirectionUp', config=cfg, host=HOST)
+        check('a command before pairing says so', wait_for(lambda: p.logged('is not paired yet')))
+
+        print('[*] pairing without the client certificate')
+        p.clear_status()
+        p.send('pair', action='start_pair', host=HOST)
+        st = p.status()
+        check('no certificate: pairing fails with a hint', st and not st['ok'] and 'Certificate' in st['message'])
+
+        print('[*] the device saved with the certificate (devices.json only): pairing reads it from there')
+        other = {'id': '3', 'name': 'Xbox', 'type': 'IR', 'commands': [{'name': 'x{"plugin": "hisense-vidaa"}'}]}
+        dev = {'id': '12', 'name': 'Lounge TV', 'plugin': 'hisense-vidaa',
+               'config': {'host': HOST, 'mac': '', 'client_cert': cert_pem, 'client_key': key_pem}}
+        with open(os.path.join(WORK, 'devices.json'), 'w') as f:
+            f.write(json.dumps({'devices': [other, dev]}, indent='\t', separators=(',', ':\t')))
+        p.clear_status()
+        p.send('pair', action='start_pair', host=HOST)
+        st = p.status()
+        check('pairing with the certificate of devices.json: code asked', st and st['ok'] and st['stage'] == 'need_pin')
+        check('certificate kept from devices.json', os.path.exists(os.path.join(p.data, 'client.crt')))
+        os.unlink(os.path.join(p.data, 'client.crt'))
+        os.unlink(os.path.join(p.data, 'client.key'))
+
+        print('[*] the device saved with the certificate, pasted without line breaks')
+        flat = dict(cfg, client_cert=cert_pem.replace('\n', ' '), client_key=key_pem.replace('\n', ''))
+        p.send('Connect', config=flat)
+        check('certificate kept', wait_for(lambda: os.path.exists(os.path.join(p.data, 'client.crt'))
+                                          and os.path.exists(os.path.join(p.data, 'client.key'))))
+        crt_mtime = os.path.getmtime(os.path.join(p.data, 'client.crt'))
+        time.sleep(1.1)
+        p.send('Connect', config=flat)
+        time.sleep(0.5)
+        check('the same certificate is not written again', os.path.getmtime(os.path.join(p.data, 'client.crt')) == crt_mtime)
+
+        print('[*] pairing: wrong code, then the right one')
+        p.clear_status()
+        p.send('pair', action='start_pair', host=HOST)
+        st = p.status()
+        check('start: code asked', st and st['ok'] and st['stage'] == 'need_pin')
+        check('the TV got vidaa_app_connect', expect('vidaa_app_connect sent', 'vidaa_app_connect') is not None)
+        check('modern login accepted', TV.logins and TV.logins[-1][2] == 'login')
+        p.clear_status()
+        p.send('pair', action='finish_pair', pin='1111')
+        st = p.status(8)
+        check('wrong code refused', st and not st['ok'])
+        p.clear_status()
+        p.send('pair', action='start_pair', host=HOST)
+        p.status()
+        p.clear_status()
+        p.send('pair', action='finish_pair', pin=str(CODE))
+        st = p.status(10)
+        check('right code: paired', st and st['ok'] and st['stage'] == 'done')
+        sess = os.path.join(p.data, 'session-' + HOST)
+        check('tokens kept', os.path.exists(sess) and 'access=AT' in open(sess).read())
+        check('session file not readable by others', os.path.exists(sess) and (os.stat(sess).st_mode & 0o077) == 0)
+        drain()
+
+        print('[*] keys')
+        p.send('DirectionUp', config=cfg)
+        expect('DirectionUp -> KEY_UP', 'sendkey', 'KEY_UP')
+        p.send('VolumeUp', 'press', config=cfg)
+        p.send('VolumeUp', 'repeat', config=cfg)
+        p.send('VolumeUp', 'release', config=cfg)
+        expect('VolumeUp press', 'sendkey', 'KEY_VOLUMEUP')
+        expect('VolumeUp repeat', 'sendkey', 'KEY_VOLUMEUP')
+        p.send('Select', 'press', config=cfg)
+        p.send('Select', 'repeat', config=cfg)
+        expect('Select -> KEY_OK', 'sendkey', 'KEY_OK')
+        nothing('Select does not repeat', 'sendkey')
+        p.send('KEY_ZOOMIN', config=cfg)
+        expect('a raw key name goes as written', 'sendkey', 'KEY_ZOOMIN')
+
+        print('[*] power')
+        TV.on = True
+        p.send('PowerOn', config=cfg)
+        nothing('PowerOn while on: no power key', 'sendkey')
+        p.send('PowerOff', config=cfg)
+        expect('PowerOff while on: power key', 'sendkey', 'KEY_POWER')
+        check('TV now in standby', wait_for(lambda: not TV.on))
+        p.send('PowerOff', config=cfg)
+        nothing('PowerOff in standby: no power key', 'sendkey')
+        p.send('PowerOn', config=cfg)
+        expect('PowerOn in standby: power key', 'sendkey', 'KEY_POWER')
+
+        print('[*] inputs, volume, apps, raw')
+        p.send('HDMI 2', config=cfg)
+        expect('HDMI 2', 'changesource', '{"sourceid":"HDMI2"}')
+        p.send('Input:AVS', config=cfg)
+        expect('Input:<id>', 'changesource', '{"sourceid":"AVS"}')
+        p.send('Volume', value=25, config=cfg)
+        expect('Volume 25', 'changevolume', '25')
+        p.send('app:plex', config=cfg)
+        expect('app from the TV list', 'launchapp', '{"appId":"7","name":"Plex","url":"plex"}')
+        p.send('app:ABC iview', config=cfg)
+        expect('app name with a space', 'launchapp', '{"appId":"12","name":"ABC iview","url":"https://iview"}')
+        p.send('app:netflix', config=cfg)
+        expect('known app not in the list', 'launchapp', '{"appId":"1","name":"Netflix","url":"netflix"}')
+        p.send('mqtt:ui_service/capability', config=cfg)
+        expect('mqtt:<service>/<action>', 'capability', '')
+
+        print('[*] the TV drops the connection: the next command reconnects')
+        for c in list(TV.conns):
+            try:
+                c.shutdown(socket.SHUT_RDWR)
+                c.close()
+            except OSError:
+                pass
+        n_logins = len(TV.logins)
+        time.sleep(0.5)
+        p.send('Home', config=cfg)
+        expect('Home after a reconnect', 'sendkey', 'KEY_HOME')
+        check('reconnect used the access token', len(TV.logins) > n_logins and TV.logins[-1][2] == 'access')
+
+        print('[*] keepalive')
+        pings = TV.pings
+        check('idle session pinged', wait_for(lambda: TV.pings > pings, timeout=6))
+
+        print('[*] expired access token: refresh token, then new tokens')
+        p.send('Disconnect', config=cfg)
+        time.sleep(0.3)
+        txt = open(sess).read()
+        lines = [l for l in txt.splitlines() if not l.startswith('access_until=')]
+        lines.append('access_until=%d' % (time.time() - 10))
+        open(sess, 'w').write('\n'.join(lines) + '\n')
+        before = TV.issued
+        p.send('Back', config=cfg)
+        expect('Back after the refresh', 'sendkey', 'KEY_RETURNS', timeout=6)
+        check('connected with the refresh token', any(k == 'refresh' for _, _, k in TV.logins))
+        check('new tokens issued and kept', wait_for(lambda: TV.issued > before and
+                                                     'access=AT%d.' % TV.issued in open(sess).read()))
+        p.send('Disconnect', config=cfg)
+        time.sleep(0.3)
+        p.send('Menu', config=cfg)
+        expect('the new access token works', 'sendkey', 'KEY_MENU')
+        check('...as an access login', TV.logins[-1][2] == 'access')
+
+        bad = [g for g in list(TV.published.queue) if g[0] == 'bad-topic']
+        check('every publish on a topic the TV listens on', not bad and not TV.bad_topics)
+        p.clear_status()
+        p.send('Diag', config=cfg)
+        st = p.status()
+        check('Diag: recent log in the status file', st and st.get('stage') == 'diag' and 'connected to' in st['message'])
+        check('Diag: no token in it', st and 'AT' + str(TV.issued) + '.' not in st['message'])
+        check('no secret in the log', not p.logged(TV.tokens['access']) and not p.logged('PRIVATE KEY'))
+    finally:
+        rc = p.stop()
+        check('stops cleanly on SIGTERM', rc == 0)
+    if failures:
+        print('[-] %d failure(s)' % len(failures))
+        sys.exit(1)
+    print('[+] hisense-vidaa fake TV tests passed')
+
+
+main()

@@ -3,6 +3,7 @@
 #  - device templates: checked against the Hub's limits, devices/index.json up to date
 #  - gen_repository.py: the release every Hub runs at the top level, newer ones in "next"
 #  - android-tv key names, app links and generated client certificate (test_android_tv.c)
+#  - hisense-vidaa login (values captured from the VIDAA app) and PEM decoding
 #  - android-tv against a fake TV over TLS (test_fake_tv.py: holds, stale repeats, errors,
 #    dead sessions)
 # Needs gcc, python3, openssl, and BearSSL sources in BEARSSL_DIR. Host BearSSL is built once
@@ -47,6 +48,10 @@ gcc -Wall -Werror "$ROOT/roku-ecp/roku_ecp.c" -o "$WORK/roku_ecp"
 timeout 60 python3 "$ROOT/roku-ecp/test_fake_roku.py" "$WORK/roku_ecp" "$WORK/roku_e2e" || {
     echo "--- plugin log ---"; cat "$WORK/roku_e2e/plugin.log"; exit 1; }
 
+echo "[*] hisense-vidaa self-check"
+gcc -Wall -Werror -Wno-unused-function -I"$BEARSSL_DIR/inc" -I"$ROOT/common" "$ROOT/hisense-vidaa/test_hisense_vidaa.c" "$LIB" -o "$WORK/vidaa_selfcheck"
+"$WORK/vidaa_selfcheck"
+
 echo "[*] ps5-wake self-check"
 gcc -Wall -Werror -Wno-unused-function "$ROOT/ps5-wake/test_ps5_wake.c" -o "$WORK/ps5_selfcheck"
 "$WORK/ps5_selfcheck"
@@ -79,6 +84,8 @@ build_tv() {
 build_tv sony-bravia sony_bravia.c test_fake_bravia.py -DBRAVIA_PORT=18080
 build_tv samsung-tv samsung_tv.c test_fake_samsung.py -DIDLE_PING_MS=1500
 build_tv lg-webos lg_webos.c test_fake_lg.py -DIDLE_PING_MS=1500
+build_tv hisense-vidaa hisense_vidaa.c test_fake_vidaa.py -DPING_IDLE_MS=1500 \
+    -DVIDAA_DEVICES_JSON="\"$WORK/hisense-vidaa_e2e/devices.json\""
 build_tv template my_plugin.c test_my_plugin.py
 
 echo "[+] Host tests passed"
