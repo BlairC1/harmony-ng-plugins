@@ -167,6 +167,10 @@
         "keyCode": "PLUGIN:hisense-vidaa:Subtitle"
       },
       {
+        "name": "Audio Only",
+        "keyCode": "PLUGIN:hisense-vidaa:KEY_AUDIO"
+      },
+      {
         "name": "0",
         "keyCode": "PLUGIN:hisense-vidaa:0"
       },

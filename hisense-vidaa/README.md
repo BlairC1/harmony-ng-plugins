@@ -47,6 +47,7 @@ one, then the two older ones. The oldest firmware, which has no dynamic login at
 | `Up` `Down` `Left` `Right` (`DirectionUp`...) `Select` `Back` `Exit` `Home` `Menu` `Info` `Subtitle` | remote keys |
 | `VolumeUp` `VolumeDown` `VolumeMute` `ChannelUp` `ChannelDown` `Play` `Pause` `Stop` `FastForward` `Rewind` `0`-`9` `Red` `Green` `Yellow` `Blue` | remote keys; arrows, volume, channels and seeking repeat while held |
 | `KEY_<NAME>` | any VIDAA key name as written (`KEY_ZOOMIN`, `KEY_OK_LONG_PRESS`, ...) |
+| `Audio Only` (`KEY_AUDIO`) | screen off, sound on (toggles; any key turns the screen back on). Not in the published key lists. |
 | `PowerOn` / `PowerOff` | the power key only when the TV reports the other state (`gettvinfo`); `PowerOn` sends Wake-on-LAN when the TV is off the network or does not answer |
 | `PowerToggle` | the power key; Wake-on-LAN when the TV is off the network |
 | `HDMI 1`-`HDMI 4`, `TV`, `AV` | switch input |
