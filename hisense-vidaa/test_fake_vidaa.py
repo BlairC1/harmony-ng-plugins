@@ -35,7 +35,8 @@ class TV:
     conns = []
     bad_topics = []
     apps = [{'appId': '7', 'name': 'Plex', 'url': 'plex', 'httpIcon': 'http://x/plex.png'},
-            {'appId': '12', 'name': 'ABC iview', 'url': 'https://iview'}]
+            {'appId': '12', 'name': 'ABC iview', 'url': 'https://iview'},
+            {'appId': '40', 'name': 'Onkyo AVR', 'url': 'source'}]
     sources = [{'sourceid': 'TV', 'sourcename': 'TV', 'displayname': 'TV', 'is_signal': '1'},
                {'sourceid': 'HDMI3', 'sourcename': 'HDMI 3', 'displayname': 'Onkyo AVR', 'is_signal': '0'},
                {'sourceid': 'HDMI4', 'sourcename': 'HDMI 4', 'displayname': '', 'is_signal': '0'}]
@@ -379,6 +380,7 @@ def main():
         check('input named as the TV shows it', got_cmds.get('Input: Onkyo AVR') == 'PLUGIN:hisense-vidaa:Input:HDMI3')
         check('input without a display name: its source name', got_cmds.get('Input: HDMI 4') == 'PLUGIN:hisense-vidaa:Input:HDMI4')
         check('app command', got_cmds.get('App: ABC iview') == 'PLUGIN:hisense-vidaa:app:ABC iview')
+        check('an app named as an input: the input only', 'App: Onkyo AVR' not in got_cmds)
         TV.apps = [a for a in TV.apps if a['name'] != 'Plex'] + [{'appId': '30', 'name': 'Stan.', 'url': 'stan'}]
         p.send('Refresh Apps', config=cfg, device_id='12')
         check('second refresh: removed app deleted', wait_for(lambda: p.logged('3 inputs and 2 apps on device 12, 1 removed')))

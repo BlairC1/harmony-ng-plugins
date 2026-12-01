@@ -1206,6 +1206,9 @@ static void refresh_apps(const char *host, const char *dev) {
             } else {
                 json_get(obj, "name", a, sizeof(a));
                 if (!a[0]) continue;
+                /* the TV lists some inputs as apps too ("TV Channels"): the input is enough */
+                snprintf(name, sizeof(name), "Input: %s", a);
+                if (in_lines(names, name)) continue;
                 snprintf(name, sizeof(name), "App: %s", a);
                 plg_json_escape(name, en, sizeof(en));
                 plg_json_escape(a, ev, sizeof(ev));
