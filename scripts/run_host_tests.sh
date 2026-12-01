@@ -84,7 +84,7 @@ build_tv() {
 build_tv sony-bravia sony_bravia.c test_fake_bravia.py -DBRAVIA_PORT=18080
 build_tv samsung-tv samsung_tv.c test_fake_samsung.py -DIDLE_PING_MS=1500
 build_tv lg-webos lg_webos.c test_fake_lg.py -DIDLE_PING_MS=1500
-build_tv hisense-vidaa hisense_vidaa.c test_fake_vidaa.py -DPING_IDLE_MS=1500 \
+build_tv hisense-vidaa hisense_vidaa.c test_fake_vidaa.py -DPING_IDLE_MS=1500 -DHUB_API_PORT=18089 \
     -DVIDAA_DEVICES_JSON="\"$WORK/hisense-vidaa_e2e/devices.json\""
 build_tv template my_plugin.c test_my_plugin.py
 

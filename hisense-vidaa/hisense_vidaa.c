@@ -32,6 +32,13 @@
 #define REFRESH_CHECK_MS (60 * 60 * 1000)
 #endif
 #define APPS_TTL_MS (10 * 60 * 1000)
+/* The Hub's API, for Refresh Apps (loopback callers are admin without a token) */
+#ifndef HUB_API_HOST
+#define HUB_API_HOST "127.0.0.1"
+#endif
+#ifndef HUB_API_PORT
+#define HUB_API_PORT 8089
+#endif
 /* A token this close to its end is refreshed (some TVs give access tokens of 2 days only, so a
  * larger margin would renew them on every connection) */
 #define REFRESH_MARGIN_S (12 * 3600)
@@ -383,7 +390,7 @@ static struct {
 static struct {
     int connack;           /* -1 none yet, else its return code */
     int tvinfo;            /* -1 none, 0 standby, 1 on */
-    int pin_shown, connect_ack, auth, token, apps;
+    int pin_shown, connect_ack, auth, token, apps, sources;
     int sleep_seen;
 } s_ev;
 
@@ -391,6 +398,7 @@ static unsigned char s_pkt[49152];
 static char s_topic[256];
 static char *s_payload = "";
 static char s_apps[32768];
+static char s_sources[8192];
 static uint64_t s_apps_ms;
 static uint16_t s_pid;
 
@@ -542,6 +550,9 @@ static void on_publish(void) {
         snprintf(s_apps, sizeof(s_apps), "%s", p);
         s_apps_ms = plg_mono_ms();
         s_ev.apps = 1;
+    } else if (ends_with(t, "/ui_service/data/sourcelist")) {
+        snprintf(s_sources, sizeof(s_sources), "%s", p);
+        s_ev.sources = 1;
     } else if (ends_with(t, "/platform_service/actions/tvsleep")) {
         vlog("[*] " ID ": %s announced standby\n", s_tv.host);
         s_ev.sleep_seen = 1;
@@ -590,7 +601,7 @@ static int mq_subscribe(void) {
     static const char *const mine[] = {
         "ui_service/data/authentication", "ui_service/data/authenticationcode", "ui_service/data/vidaa_app_connect",
         "platform_service/data/tokenissuance", "platform_service/data/gettvinfo", "ui_service/data/applist",
-        "ui_service/data/state",
+        "ui_service/data/sourcelist", "ui_service/data/state",
     };
     static const char *const broadcast[] = {
         "/remoteapp/mobile/broadcast/ui_service/state", "/remoteapp/mobile/broadcast/platform_service/actions/tvsleep",
@@ -1131,6 +1142,117 @@ static void power(const char *host, const char *cmd, const char *mac) {
     tv_publish("remote_service", "sendkey", "KEY_POWER");
 }
 
+/* Each object {..} of a JSON array, flat (no nested object), into obj; NULL after the last.
+ * Start with p = list. */
+static const char *next_obj(const char *p, char *obj, size_t sz) {
+    const char *b = strchr(p, '{'), *e = b ? strchr(b, '}') : NULL;
+    if (!e) return NULL;
+    snprintf(obj, sz, "%.*s", (int)(e - b + 1), b);
+    return e + 1;
+}
+
+/* Whether name is a line of the newline-separated list (any case) */
+static int in_lines(const char *list, const char *name) {
+    size_t n = strlen(name);
+    for (const char *l = list; *l; ) {
+        size_t k = strcspn(l, "\n");
+        if (k == n && strncasecmp(l, name, n) == 0) return 1;
+        l += k + (l[k] ? 1 : 0);
+    }
+    return 0;
+}
+
+/* Refresh Apps: a command on the device for each input and installed app the TV lists
+ * ("Input: <name the TV shows>", "App: <name>"), saved through the Hub's API; the ones an
+ * earlier refresh added that the TV no longer lists are deleted. Off the remote: the user
+ * puts the ones they want on buttons or in activities. */
+static void refresh_apps(const char *host, const char *dev) {
+    static char body[24576], names[8192], old[8192], obj[2048], resp[512];
+    char a[96], b[96], c[96], name[128], en[256], ev[256], path[256], esc_dev[64];
+    if (!dev[0] || strspn(dev, "0123456789abcdefABCDEF-_") != strlen(dev) || strlen(dev) > 40) {
+        vlog("[-] " ID ": Refresh Apps: no device id from the Hub (firmware too old?)\n");
+        return;
+    }
+    if (tv_connect(host) != 0) {
+        vlog("[-] " ID ": Refresh Apps: %s did not answer\n", host);
+        return;
+    }
+    s_ev.apps = s_ev.sources = 0;
+    if (tv_publish("ui_service", "sourcelist", "") == 0) pump(REPLY_MS, &s_ev.sources);
+    if (tv_publish("ui_service", "applist", "") == 0) pump(4000, &s_ev.apps);
+    if (s_ev.apps) s_apps_ms = plg_mono_ms();
+    if (!s_ev.apps && !s_ev.sources) {
+        vlog("[-] " ID ": Refresh Apps: %s sent neither its inputs nor its apps\n", host);
+        return;
+    }
+    snprintf(esc_dev, sizeof(esc_dev), "%s", dev);
+    size_t o = (size_t)snprintf(body, sizeof(body), "{\"deviceId\":\"%s\",\"commands\":[", esc_dev);
+    names[0] = '\0';
+    size_t no = 0;
+    int n_in = 0, n_app = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass == 0 ? !s_ev.sources : !s_ev.apps) continue;
+        for (const char *p = pass == 0 ? s_sources : s_apps; (p = next_obj(p, obj, sizeof(obj))); ) {
+            if (pass == 0) {
+                /* sourceid ("HDMI3"), and the name the TV shows for it: displayname
+                 * ("Onkyo AVR"), else sourcename ("HDMI 3") */
+                json_get(obj, "sourceid", a, sizeof(a));
+                json_get(obj, "displayname", b, sizeof(b));
+                json_get(obj, "sourcename", c, sizeof(c));
+                if (!a[0]) continue;
+                snprintf(name, sizeof(name), "Input: %s", b[0] ? b : c[0] ? c : a);
+                plg_json_escape(name, en, sizeof(en));
+                plg_json_escape(a, ev, sizeof(ev));
+            } else {
+                json_get(obj, "name", a, sizeof(a));
+                if (!a[0]) continue;
+                snprintf(name, sizeof(name), "App: %s", a);
+                plg_json_escape(name, en, sizeof(en));
+                plg_json_escape(a, ev, sizeof(ev));
+            }
+            if (in_lines(names, name)) continue;
+            if (o + strlen(en) + strlen(ev) + 80 >= sizeof(body) || no + strlen(name) + 2 >= sizeof(names)) {
+                vlog("[-] " ID ": Refresh Apps: list too long, the rest left out\n");
+                pass = 2;
+                break;
+            }
+            o += (size_t)snprintf(body + o, sizeof(body) - o, "%s{\"name\":\"%s\",\"raw\":\"PLUGIN:" ID ":%s%s\"}",
+                                  (n_in + n_app) ? "," : "", en, pass == 0 ? "Input:" : "app:", ev);
+            no += (size_t)snprintf(names + no, sizeof(names) - no, "%s\n", name);
+            if (pass == 0) n_in++; else n_app++;
+        }
+    }
+    snprintf(body + o, sizeof(body) - o, "]}");
+    int code = plg_http(HUB_API_HOST, HUB_API_PORT, "POST", "/api/commands-batch", "Content-Type: application/json\r\n",
+                        body, resp, sizeof(resp), 8000);
+    char ok[8];
+    json_get(resp, "ok", ok, sizeof(ok));
+    if (code != 200 || strcmp(ok, "true") != 0) {
+        vlog("[-] " ID ": Refresh Apps: the Hub did not save the commands (HTTP %d)\n", code);
+        return;
+    }
+    /* what an earlier refresh added that the TV no longer lists */
+    int gone = 0;
+    snprintf(path, sizeof(path), "%s/commands-%s", s_data, dev);
+    if (plg_read_file(path, old, sizeof(old)) < 0) old[0] = '\0';
+    for (const char *l = old; *l; ) {
+        size_t k = strcspn(l, "\n");
+        if (k && k < sizeof(name)) {
+            snprintf(name, sizeof(name), "%.*s", (int)k, l);
+            if (!in_lines(names, name)) {
+                char del[400];
+                plg_json_escape(name, en, sizeof(en));
+                snprintf(del, sizeof(del), "{\"deviceId\":\"%s\",\"name\":\"%s\"}", esc_dev, en);
+                if (plg_http(HUB_API_HOST, HUB_API_PORT, "POST", "/api/command-delete", "Content-Type: application/json\r\n",
+                             del, resp, sizeof(resp), 5000) == 200) gone++;
+            }
+        }
+        l += k + (l[k] ? 1 : 0);
+    }
+    plg_write_file(path, names, 0600);
+    vlog("[*] " ID ": Refresh Apps: %d inputs and %d apps on device %s, %d removed\n", n_in, n_app, dev, gone);
+}
+
 /* Diag: the recent log lines into the pairing status file, which POST /api/plugins/pair with
  * "action": "status" returns (the Hub's API serves no plugin log) */
 static void diag(void) {
@@ -1175,6 +1297,14 @@ static void handle(const char *buf) {
     }
     if (m.stale || !m.command[0] || !m.host[0]) return;
     const char *cmd = m.command;
+    if (plg_streq(cmd, "Refresh Apps")) {
+        if (plg_once(&m)) {
+            char dev[48];
+            plg_json_str(buf, "device_id", dev, sizeof(dev));
+            refresh_apps(m.host, dev);
+        }
+        return;
+    }
     char payload[2200];
 
     const char *k = lookup(s_keys, cmd);

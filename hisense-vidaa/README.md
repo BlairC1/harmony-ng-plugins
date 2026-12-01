@@ -54,10 +54,24 @@ one, then the two older ones. The oldest firmware, which has no dynamic login at
 | `Input:<source id>` | any source id: the string ids current firmware lists (`HDMI3`, `AVS`), or the numbers older firmware takes (`3`-`6` for HDMI 1-4) |
 | `Volume` | set the volume to the command's value (0-100; the command has `range` [0, 100]). With the sound on an amplifier (ARC) the TV only steps the amplifier's volume. |
 | `app:<name or appId>` | an app from the TV's app list (name in any case, spaces ignored), else `netflix`, `youtube`, `prime`, `disney`, `tubi` |
+| `Refresh Apps` | a command on the device for each input and installed app the TV lists (see below) |
 | `mqtt:<service>/<action> [payload]` | any publish to `/remoteapp/tv/<service>/<client>/actions/<action>`, e.g. `mqtt:ui_service/changesource {"sourceid":"HDMI2"}` |
 | `Connect` / `Disconnect` | open or close the session, nothing sent. Not default commands; add them by hand for troubleshooting. |
 | `Diag` | the plugin's recent log lines (no tokens or keys) into its status file, read with `POST /api/plugins/pair` `{"id": "hisense-vidaa", "action": "status"}` |
 | `WakeOnLan` | the magic packet only |
+
+## Refresh Apps
+
+`Refresh Apps` asks the TV for its inputs and installed apps and adds a command to the device for
+each: `Input: <name the TV shows>` (`Input: Onkyo AVR` → `Input:HDMI3`) and `App: <name>`
+(`App: Stan.` → `app:Stan.`). They go on no button or activity: put the ones you want where you
+want them. Pressed again (after installing or removing apps, or renaming an input on the TV), it
+updates them, and deletes the ones it added before that the TV no longer lists; commands you made
+yourself are left alone. The TV has to be on.
+
+The plugin saves the commands through the Hub's API on loopback (`POST /api/commands-batch` and
+`/api/command-delete` on `127.0.0.1:8089`, admin without a token, also with authentication on).
+It needs the `device_id` the Hub puts in each command (3.x firmware does).
 
 ## Power and Wake-on-LAN
 

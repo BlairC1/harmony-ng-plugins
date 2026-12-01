@@ -3,7 +3,7 @@
 (VIDAA_PORT) that wants the client certificate, checks the time-based login, shows a 4-digit
 code, issues and refreshes tokens, and answers gettvinfo, applist and the commands.
 Usage: test_fake_vidaa.py <bin> <work>"""
-import hashlib, json, os, queue, socket, ssl, subprocess, sys, threading, time
+import hashlib, http.server, json, os, queue, socket, ssl, subprocess, sys, threading, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scripts'))
 from fake_ws import Plugin, check, failures, make_cert, wait_for  # noqa: E402
 
@@ -34,6 +34,43 @@ class TV:
     pings = 0
     conns = []
     bad_topics = []
+    apps = [{'appId': '7', 'name': 'Plex', 'url': 'plex', 'httpIcon': 'http://x/plex.png'},
+            {'appId': '12', 'name': 'ABC iview', 'url': 'https://iview'}]
+    sources = [{'sourceid': 'TV', 'sourcename': 'TV', 'displayname': 'TV', 'is_signal': '1'},
+               {'sourceid': 'HDMI3', 'sourcename': 'HDMI 3', 'displayname': 'Onkyo AVR', 'is_signal': '0'},
+               {'sourceid': 'HDMI4', 'sourcename': 'HDMI 4', 'displayname': '', 'is_signal': '0'}]
+
+
+class Hub:
+    """The Hub's commands-batch and command-delete routes, as the plugin calls them on loopback"""
+    commands = {}   # deviceId -> {name: raw}
+    calls = []
+
+
+class HubHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])) or b'{}')
+        Hub.calls.append((self.path, body))
+        cmds = Hub.commands.setdefault(body.get('deviceId'), {})
+        if self.path == '/api/commands-batch':
+            for c in body['commands']:
+                cmds[c['name']] = c['raw']
+            out = {'ok': True, 'count': len(body['commands'])}
+        elif self.path == '/api/command-delete':
+            out = {'ok': cmds.pop(body['name'], None) is not None}
+        else:
+            self.send_response(404)
+            self.end_headers()
+            return
+        data = json.dumps(out, separators=(', ', ': ')).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
 
 def enc_len(n):
@@ -162,9 +199,9 @@ def serve(raw):
                     publish(s, mob + 'platform_service/data/gettvinfo', json.dumps(
                             {'fake_sleep': 1, 'fake_sleep_state': 1 if TV.on else 0}, separators=(', ', ' : ')))
                 elif action == 'applist':
-                    publish(s, mob + 'ui_service/data/applist', [
-                        {'appId': '7', 'name': 'Plex', 'url': 'plex', 'httpIcon': 'http://x/plex.png'},
-                        {'appId': '12', 'name': 'ABC iview', 'url': 'https://iview'}])
+                    publish(s, mob + 'ui_service/data/applist', TV.apps)
+                elif action == 'sourcelist':
+                    publish(s, mob + 'ui_service/data/sourcelist', TV.sources)
                 elif action == 'sendkey' and payload == 'KEY_POWER':
                     TV.on = not TV.on
     except (EOFError, OSError, ssl.SSLError):
@@ -222,6 +259,8 @@ def main():
     srv.bind((HOST, PORT))
     srv.listen(8)
     threading.Thread(target=accept_loop, args=(srv,), daemon=True).start()
+    hub = http.server.ThreadingHTTPServer((HOST, 18089), HubHandler)
+    threading.Thread(target=hub.serve_forever, daemon=True).start()
 
     p = Plugin(BIN, WORK, 'hisense-vidaa')
     cfg = {'host': HOST}
@@ -332,6 +371,21 @@ def main():
         expect('known app not in the list', 'launchapp', '{"appId":"1","name":"Netflix","url":"netflix"}')
         p.send('mqtt:ui_service/capability', config=cfg)
         expect('mqtt:<service>/<action>', 'capability', '')
+
+        print('[*] Refresh Apps: the inputs and apps as commands of the device, through the Hub API')
+        p.send('Refresh Apps', config=cfg, device_id='12')
+        check('Refresh Apps logged', wait_for(lambda: p.logged('3 inputs and 2 apps on device 12, 0 removed')))
+        got_cmds = Hub.commands.get('12', {})
+        check('input named as the TV shows it', got_cmds.get('Input: Onkyo AVR') == 'PLUGIN:hisense-vidaa:Input:HDMI3')
+        check('input without a display name: its source name', got_cmds.get('Input: HDMI 4') == 'PLUGIN:hisense-vidaa:Input:HDMI4')
+        check('app command', got_cmds.get('App: ABC iview') == 'PLUGIN:hisense-vidaa:app:ABC iview')
+        TV.apps = [a for a in TV.apps if a['name'] != 'Plex'] + [{'appId': '30', 'name': 'Stan.', 'url': 'stan'}]
+        p.send('Refresh Apps', config=cfg, device_id='12')
+        check('second refresh: removed app deleted', wait_for(lambda: p.logged('3 inputs and 2 apps on device 12, 1 removed')))
+        check('...gone from the device', 'App: Plex' not in Hub.commands['12'] and 'App: Stan.' in Hub.commands['12'])
+        p.send('Refresh Apps', config=cfg)
+        check('no device id: says so', wait_for(lambda: p.logged('no device id from the Hub')))
+        drain()
 
         print('[*] the TV drops the connection: the next command reconnects')
         for c in list(TV.conns):

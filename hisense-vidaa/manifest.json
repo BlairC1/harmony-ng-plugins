@@ -253,6 +253,10 @@
       {
         "name": "Disney+",
         "keyCode": "PLUGIN:hisense-vidaa:app:disney"
+      },
+      {
+        "name": "Refresh Apps",
+        "keyCode": "PLUGIN:hisense-vidaa:Refresh Apps"
       }
     ]
   }
