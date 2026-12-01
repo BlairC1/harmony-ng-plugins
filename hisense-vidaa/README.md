@@ -55,7 +55,7 @@ one, then the two older ones. The oldest firmware, which has no dynamic login at
 | `Volume` | set the volume to the command's value (0-100; the command has `range` [0, 100]). With the sound on an amplifier (ARC) the TV only steps the amplifier's volume. |
 | `app:<name or appId>` | an app from the TV's app list (name in any case, spaces ignored), else `netflix`, `youtube`, `prime`, `disney`, `tubi` |
 | `mqtt:<service>/<action> [payload]` | any publish to `/remoteapp/tv/<service>/<client>/actions/<action>`, e.g. `mqtt:ui_service/changesource {"sourceid":"HDMI2"}` |
-| `Connect` / `Disconnect` | open or close the session, nothing sent |
+| `Connect` / `Disconnect` | open or close the session, nothing sent. Not default commands; add them by hand for troubleshooting. |
 | `Diag` | the plugin's recent log lines (no tokens or keys) into its status file, read with `POST /api/plugins/pair` `{"id": "hisense-vidaa", "action": "status"}` |
 | `WakeOnLan` | the magic packet only |
 

@@ -67,14 +67,6 @@
         "keyCode": "PLUGIN:hisense-vidaa:PowerToggle"
       },
       {
-        "name": "Connect",
-        "keyCode": "PLUGIN:hisense-vidaa:Connect"
-      },
-      {
-        "name": "Disconnect",
-        "keyCode": "PLUGIN:hisense-vidaa:Disconnect"
-      },
-      {
         "name": "Home",
         "keyCode": "PLUGIN:hisense-vidaa:Home"
       },
