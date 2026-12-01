@@ -1103,6 +1103,7 @@ static void power(const char *host, const char *cmd, const char *mac) {
     int on = plg_streq(cmd, "PowerOn");
     if (plg_streq(cmd, "WakeOnLan")) {
         if (wol_wake(s_data, host, mac, "", 0) != 0) vlog("[-] " ID ": the MAC of %s is not known\n", host);
+        else vlog("[*] " ID ": Wake-on-LAN sent to %s\n", host);
         return;
     }
     if (tv_connect(host) != 0) {
@@ -1110,6 +1111,8 @@ static void power(const char *host, const char *cmd, const char *mac) {
         if (wol_wake(s_data, host, mac, "", 0) != 0) {
             vlog("[-] " ID ": %s is off the network and its MAC is not known: set the MAC Address, or turn the TV "
                    "on once while the plugin runs\n", host);
+        } else {
+            vlog("[*] " ID ": %s is off the network: Wake-on-LAN sent\n", host);
         }
         return;
     }
@@ -1117,7 +1120,7 @@ static void power(const char *host, const char *cmd, const char *mac) {
     if (state < 0) {
         /* no answer: the power key toggles, so it is not sent blind */
         vlog("[-] " ID ": %s did not report its power state: %s\n", host, on ? "sending Wake-on-LAN" : "nothing sent");
-        if (on) wol_wake(s_data, host, mac, "", 0);
+        if (on && wol_wake(s_data, host, mac, "", 0) == 0) vlog("[*] " ID ": Wake-on-LAN sent to %s\n", host);
         return;
     }
     if (state == on) {
@@ -1178,7 +1181,16 @@ static void handle(const char *buf) {
     if (!k && plg_prefix(cmd, "KEY_")) k = cmd;
     if (k) {
         if (m.is_release || (m.is_repeat && !repeats(k))) return;
-        if (send_to(m.host, "remote_service", "sendkey", k) != 0) vlog("[-] " ID ": %s not sent to %s\n", k, m.host);
+        if (send_to(m.host, "remote_service", "sendkey", k) == 0) return;
+        if (strcmp(k, "KEY_POWER") == 0 && !m.is_repeat) {
+            /* off the network: the power key can only mean on */
+            char mac[32];
+            plg_json_str(buf, "mac", mac, sizeof(mac));
+            if (wol_wake(s_data, m.host, mac, "", 0) == 0) vlog("[*] " ID ": %s is off the network: Wake-on-LAN sent\n", m.host);
+            else vlog("[-] " ID ": %s is off the network and its MAC is not known\n", m.host);
+            return;
+        }
+        vlog("[-] " ID ": %s not sent to %s\n", k, m.host);
         return;
     }
     if (!plg_once(&m)) return; /* everything below acts once per button */

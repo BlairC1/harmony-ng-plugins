@@ -48,7 +48,7 @@ one, then the two older ones. The oldest firmware, which has no dynamic login at
 | `VolumeUp` `VolumeDown` `VolumeMute` `ChannelUp` `ChannelDown` `Play` `Pause` `Stop` `FastForward` `Rewind` `0`-`9` `Red` `Green` `Yellow` `Blue` | remote keys; arrows, volume, channels and seeking repeat while held |
 | `KEY_<NAME>` | any VIDAA key name as written (`KEY_ZOOMIN`, `KEY_OK_LONG_PRESS`, ...) |
 | `PowerOn` / `PowerOff` | the power key only when the TV reports the other state (`gettvinfo`); `PowerOn` sends Wake-on-LAN when the TV is off the network or does not answer |
-| `PowerToggle` | the power key |
+| `PowerToggle` | the power key; Wake-on-LAN when the TV is off the network |
 | `HDMI 1`-`HDMI 4`, `TV`, `AV` | switch input |
 | `Input:<source id>` | any source id: the string ids current firmware lists (`HDMI3`, `AVS`), or the numbers older firmware takes (`3`-`6` for HDMI 1-4) |
 | `Volume` | set the volume to the command's value (0-100; the command has `range` [0, 100]). With the sound on an amplifier (ARC) the TV only steps the amplifier's volume. |

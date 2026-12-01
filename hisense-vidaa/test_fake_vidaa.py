@@ -311,6 +311,12 @@ def main():
         p.send('PowerOn', config=cfg)
         expect('PowerOn in standby: power key', 'sendkey', 'KEY_POWER')
 
+        print('[*] power key while the TV is off the network: Wake-on-LAN')
+        off = {'host': '127.0.0.2', 'mac': 'aa:bb:cc:dd:ee:ff'}
+        p.send('PowerToggle', config=off, host='127.0.0.2')
+        check('PowerToggle off the network sends Wake-on-LAN',
+              wait_for(lambda: p.logged('127.0.0.2 is off the network: Wake-on-LAN sent')))
+
         print('[*] inputs, volume, apps, raw')
         p.send('HDMI 2', config=cfg)
         expect('HDMI 2', 'changesource', '{"sourceid":"HDMI2"}')
