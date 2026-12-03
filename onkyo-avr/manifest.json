@@ -1,0 +1,351 @@
+{
+  "id": "onkyo-avr",
+  "name": "Onkyo / Integra / Pioneer receiver",
+  "version": "1.0.0",
+  "author": "Harmony-NG Community",
+  "description": "Control Onkyo, Integra and Pioneer (2016 and later) AV receivers over eISCP (TCP 60128): power, inputs, listening modes, menus, Dirac slots and any ISCP command, with volume, levels and menu arrows repeating while a remote key is held.",
+  "homepage": "https://github.com/iranl/harmony-ng-plugins/tree/main/onkyo-avr",
+  "entrypoint": "bin/onkyo_avr",
+  "files": [
+    "manifest.json",
+    "bin/onkyo_avr"
+  ],
+  "device_definition": {
+    "device_type": "onkyoavr",
+    "display_name": "Onkyo / Integra / Pioneer receiver",
+    "config_fields": [
+      {
+        "key": "host",
+        "label": "Hostname / IP Address",
+        "type": "string",
+        "placeholder": "192.168.1.50"
+      },
+      {
+        "key": "port",
+        "label": "eISCP port (optional)",
+        "type": "string",
+        "placeholder": "60128"
+      }
+    ],
+    "default_commands": [
+      {
+        "name": "PowerOn",
+        "keyCode": "PLUGIN:onkyo-avr:PowerOn"
+      },
+      {
+        "name": "PowerOff",
+        "keyCode": "PLUGIN:onkyo-avr:PowerOff"
+      },
+      {
+        "name": "VolumeUp",
+        "keyCode": "PLUGIN:onkyo-avr:VolumeUp"
+      },
+      {
+        "name": "VolumeDown",
+        "keyCode": "PLUGIN:onkyo-avr:VolumeDown"
+      },
+      {
+        "name": "Volume",
+        "keyCode": "PLUGIN:onkyo-avr:Volume",
+        "range": [
+          0,
+          160
+        ]
+      },
+      {
+        "name": "MuteToggle",
+        "keyCode": "PLUGIN:onkyo-avr:MuteToggle"
+      },
+      {
+        "name": "MuteOn",
+        "keyCode": "PLUGIN:onkyo-avr:MuteOn"
+      },
+      {
+        "name": "MuteOff",
+        "keyCode": "PLUGIN:onkyo-avr:MuteOff"
+      },
+      {
+        "name": "InputCable",
+        "keyCode": "PLUGIN:onkyo-avr:InputCable"
+      },
+      {
+        "name": "InputGame",
+        "keyCode": "PLUGIN:onkyo-avr:InputGame"
+      },
+      {
+        "name": "InputAux",
+        "keyCode": "PLUGIN:onkyo-avr:InputAux"
+      },
+      {
+        "name": "InputPC",
+        "keyCode": "PLUGIN:onkyo-avr:InputPC"
+      },
+      {
+        "name": "InputBluRay",
+        "keyCode": "PLUGIN:onkyo-avr:InputBluRay"
+      },
+      {
+        "name": "InputStrmBox",
+        "keyCode": "PLUGIN:onkyo-avr:InputStrmBox"
+      },
+      {
+        "name": "InputTV",
+        "keyCode": "PLUGIN:onkyo-avr:InputTV"
+      },
+      {
+        "name": "InputPhono",
+        "keyCode": "PLUGIN:onkyo-avr:InputPhono"
+      },
+      {
+        "name": "InputCd",
+        "keyCode": "PLUGIN:onkyo-avr:InputCd"
+      },
+      {
+        "name": "InputFm",
+        "keyCode": "PLUGIN:onkyo-avr:InputFm"
+      },
+      {
+        "name": "InputAm",
+        "keyCode": "PLUGIN:onkyo-avr:InputAm"
+      },
+      {
+        "name": "InputNetwork",
+        "keyCode": "PLUGIN:onkyo-avr:InputNetwork"
+      },
+      {
+        "name": "InputBluetooth",
+        "keyCode": "PLUGIN:onkyo-avr:InputBluetooth"
+      },
+      {
+        "name": "InputNext",
+        "keyCode": "PLUGIN:onkyo-avr:InputNext"
+      },
+      {
+        "name": "InputPrevious",
+        "keyCode": "PLUGIN:onkyo-avr:InputPrevious"
+      },
+      {
+        "name": "ModeStereo",
+        "keyCode": "PLUGIN:onkyo-avr:ModeStereo"
+      },
+      {
+        "name": "ModeDirect",
+        "keyCode": "PLUGIN:onkyo-avr:ModeDirect"
+      },
+      {
+        "name": "ModeThx",
+        "keyCode": "PLUGIN:onkyo-avr:ModeThx"
+      },
+      {
+        "name": "ModeAllChStereo",
+        "keyCode": "PLUGIN:onkyo-avr:ModeAllChStereo"
+      },
+      {
+        "name": "ModePureAudio",
+        "keyCode": "PLUGIN:onkyo-avr:ModePureAudio"
+      },
+      {
+        "name": "ModeStraightDecode",
+        "keyCode": "PLUGIN:onkyo-avr:ModeStraightDecode"
+      },
+      {
+        "name": "ModeDolbySurround",
+        "keyCode": "PLUGIN:onkyo-avr:ModeDolbySurround"
+      },
+      {
+        "name": "ModeDtsNeuralX",
+        "keyCode": "PLUGIN:onkyo-avr:ModeDtsNeuralX"
+      },
+      {
+        "name": "ModeMovie/Tv",
+        "keyCode": "PLUGIN:onkyo-avr:ModeMovie/Tv"
+      },
+      {
+        "name": "ModeMusic",
+        "keyCode": "PLUGIN:onkyo-avr:ModeMusic"
+      },
+      {
+        "name": "ModeGame",
+        "keyCode": "PLUGIN:onkyo-avr:ModeGame"
+      },
+      {
+        "name": "ModeNext",
+        "keyCode": "PLUGIN:onkyo-avr:ModeNext"
+      },
+      {
+        "name": "ModePrevious",
+        "keyCode": "PLUGIN:onkyo-avr:ModePrevious"
+      },
+      {
+        "name": "Setup",
+        "keyCode": "PLUGIN:onkyo-avr:Setup"
+      },
+      {
+        "name": "QuickMenu",
+        "keyCode": "PLUGIN:onkyo-avr:QuickMenu"
+      },
+      {
+        "name": "Home",
+        "keyCode": "PLUGIN:onkyo-avr:Home"
+      },
+      {
+        "name": "DirectionUp",
+        "keyCode": "PLUGIN:onkyo-avr:DirectionUp"
+      },
+      {
+        "name": "DirectionDown",
+        "keyCode": "PLUGIN:onkyo-avr:DirectionDown"
+      },
+      {
+        "name": "DirectionLeft",
+        "keyCode": "PLUGIN:onkyo-avr:DirectionLeft"
+      },
+      {
+        "name": "DirectionRight",
+        "keyCode": "PLUGIN:onkyo-avr:DirectionRight"
+      },
+      {
+        "name": "OK",
+        "keyCode": "PLUGIN:onkyo-avr:OK"
+      },
+      {
+        "name": "Return",
+        "keyCode": "PLUGIN:onkyo-avr:Return"
+      },
+      {
+        "name": "AudioMenu",
+        "keyCode": "PLUGIN:onkyo-avr:AudioMenu"
+      },
+      {
+        "name": "VideoMenu",
+        "keyCode": "PLUGIN:onkyo-avr:VideoMenu"
+      },
+      {
+        "name": "Dimmer",
+        "keyCode": "PLUGIN:onkyo-avr:Dimmer"
+      },
+      {
+        "name": "Sleep",
+        "keyCode": "PLUGIN:onkyo-avr:Sleep"
+      },
+      {
+        "name": "Display",
+        "keyCode": "PLUGIN:onkyo-avr:Display"
+      },
+      {
+        "name": "AudioSelect",
+        "keyCode": "PLUGIN:onkyo-avr:AudioSelect"
+      },
+      {
+        "name": "HdmiOutMain",
+        "keyCode": "PLUGIN:onkyo-avr:HdmiOutMain"
+      },
+      {
+        "name": "HdmiOutSub",
+        "keyCode": "PLUGIN:onkyo-avr:HdmiOutSub"
+      },
+      {
+        "name": "HdmiOutBoth",
+        "keyCode": "PLUGIN:onkyo-avr:HdmiOutBoth"
+      },
+      {
+        "name": "HdmiOutNext",
+        "keyCode": "PLUGIN:onkyo-avr:HdmiOutNext"
+      },
+      {
+        "name": "Play",
+        "keyCode": "PLUGIN:onkyo-avr:Play"
+      },
+      {
+        "name": "Pause",
+        "keyCode": "PLUGIN:onkyo-avr:Pause"
+      },
+      {
+        "name": "PlayPause",
+        "keyCode": "PLUGIN:onkyo-avr:PlayPause"
+      },
+      {
+        "name": "Stop",
+        "keyCode": "PLUGIN:onkyo-avr:Stop"
+      },
+      {
+        "name": "NextTrack",
+        "keyCode": "PLUGIN:onkyo-avr:NextTrack"
+      },
+      {
+        "name": "PreviousTrack",
+        "keyCode": "PLUGIN:onkyo-avr:PreviousTrack"
+      },
+      {
+        "name": "Repeat",
+        "keyCode": "PLUGIN:onkyo-avr:Repeat"
+      },
+      {
+        "name": "PresetNext",
+        "keyCode": "PLUGIN:onkyo-avr:PresetNext"
+      },
+      {
+        "name": "PresetPrev",
+        "keyCode": "PLUGIN:onkyo-avr:PresetPrev"
+      },
+      {
+        "name": "TuneUp",
+        "keyCode": "PLUGIN:onkyo-avr:TuneUp"
+      },
+      {
+        "name": "TuneDown",
+        "keyCode": "PLUGIN:onkyo-avr:TuneDown"
+      },
+      {
+        "name": "SubwooferUp",
+        "keyCode": "PLUGIN:onkyo-avr:SubwooferUp"
+      },
+      {
+        "name": "SubwooferDown",
+        "keyCode": "PLUGIN:onkyo-avr:SubwooferDown"
+      },
+      {
+        "name": "CenterUp",
+        "keyCode": "PLUGIN:onkyo-avr:CenterUp"
+      },
+      {
+        "name": "CenterDown",
+        "keyCode": "PLUGIN:onkyo-avr:CenterDown"
+      },
+      {
+        "name": "LateNight",
+        "keyCode": "PLUGIN:onkyo-avr:LateNight"
+      },
+      {
+        "name": "MusicOptimizer",
+        "keyCode": "PLUGIN:onkyo-avr:MusicOptimizer"
+      },
+      {
+        "name": "DiracSlot1",
+        "keyCode": "PLUGIN:onkyo-avr:DiracSlot1"
+      },
+      {
+        "name": "DiracSlot2",
+        "keyCode": "PLUGIN:onkyo-avr:DiracSlot2"
+      },
+      {
+        "name": "DiracSlot3",
+        "keyCode": "PLUGIN:onkyo-avr:DiracSlot3"
+      },
+      {
+        "name": "DiracOff",
+        "keyCode": "PLUGIN:onkyo-avr:DiracOff"
+      }
+    ]
+  },
+  "pairing": {
+    "supported": true,
+    "type": "listen",
+    "requires_host": true,
+    "timeout_s": 5,
+    "title": "Check the receiver",
+    "button_label": "Check",
+    "host_label": "Receiver IP Address",
+    "instructions": "Turn on Network Standby on the receiver (Setup > Hardware > Power Management), then press Check."
+  }
+}

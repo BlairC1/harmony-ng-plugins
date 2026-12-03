@@ -93,6 +93,7 @@ build_c() {
 }
 build_c wol wol.c wol
 build_c sony-bravia sony_bravia.c sony_bravia
+build_c onkyo-avr onkyo_avr.c onkyo_avr
 build_c samsung-tv samsung_tv.c samsung_tv "$BEARSSL_LINK"
 build_c lg-webos lg_webos.c lg_webos "$BEARSSL_LINK"
 
@@ -122,7 +123,7 @@ done
 # 7. Package into dist/. The archives are reproducible (sorted names, no times or owners), so
 # the same binaries always give the same SHA-256.
 mkdir -p "$PLUGINS_ROOT/dist"
-for p in roku-ecp ps5-wake switch2-wake wol sony-bravia samsung-tv lg-webos android-tv; do
+for p in roku-ecp ps5-wake switch2-wake wol sony-bravia onkyo-avr samsung-tv lg-webos android-tv; do
     echo "[*] Packaging $p..."
     tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
         -cf - -C "$PLUGINS_ROOT/${p}" manifest.json bin/ | gzip -n -9 > "$PLUGINS_ROOT/dist/${p}-plugin.tar.gz"
