@@ -151,8 +151,24 @@
         "keyCode": "PLUGIN:hisense-vidaa:Rewind"
       },
       {
+        "name": "PVR",
+        "keyCode": "PLUGIN:hisense-vidaa:PVR"
+      },
+      {
+        "name": "TimeShift",
+        "keyCode": "PLUGIN:hisense-vidaa:TimeShift"
+      },
+      {
         "name": "Info",
         "keyCode": "PLUGIN:hisense-vidaa:Info"
+      },
+      {
+        "name": "Guide",
+        "keyCode": "PLUGIN:hisense-vidaa:Guide"
+      },
+      {
+        "name": "Teletext",
+        "keyCode": "PLUGIN:hisense-vidaa:Teletext"
       },
       {
         "name": "Subtitle",
@@ -160,7 +176,15 @@
       },
       {
         "name": "Audio Only",
-        "keyCode": "PLUGIN:hisense-vidaa:KEY_AUDIO"
+        "keyCode": "PLUGIN:hisense-vidaa:Audio Only"
+      },
+      {
+        "name": "Audio Only On",
+        "keyCode": "PLUGIN:hisense-vidaa:Audio Only On"
+      },
+      {
+        "name": "Screen On",
+        "keyCode": "PLUGIN:hisense-vidaa:Screen On"
       },
       {
         "name": "0",
@@ -201,6 +225,10 @@
       {
         "name": "9",
         "keyCode": "PLUGIN:hisense-vidaa:9"
+      },
+      {
+        "name": "Dash",
+        "keyCode": "PLUGIN:hisense-vidaa:Dash"
       },
       {
         "name": "Red",

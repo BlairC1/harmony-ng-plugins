@@ -44,10 +44,16 @@ one, then the two older ones. The oldest firmware, which has no dynamic login at
 
 | Command | Action |
 |---|---|
-| `Up` `Down` `Left` `Right` (`DirectionUp`...) `Select` `Back` `Exit` `Home` `Menu` `Info` `Subtitle` | remote keys |
+| `Up` `Down` `Left` `Right` (`DirectionUp`...) `Select` `Back` `Exit` `Home` `Menu` `Info` `Subtitle` `Guide` (`KEY_EPG`) `Teletext` (`KEY_TXT`) `Dash` (`KEY_CHANNELDOT`) `PVR` `TimeShift` | remote keys |
 | `VolumeUp` `VolumeDown` `VolumeMute` `ChannelUp` `ChannelDown` `Play` `Pause` `Stop` `FastForward` `Rewind` `0`-`9` `Red` `Green` `Yellow` `Blue` | remote keys; arrows, volume, channels and seeking repeat while held |
 | `KEY_<NAME>` | any VIDAA key name as written (`KEY_ZOOMIN`, `KEY_OK_LONG_PRESS`, ...) |
 | `Audio Only` (`KEY_AUDIO`) | screen off, sound on (toggles; any key turns the screen back on). Not in the published key lists. |
+| `Audio Only On` | screen off whatever its state: the wake key (`KEY_INFO`), 0.6 s, then `KEY_AUDIO`. For activities and buttons that should always end with the screen off |
+| `Screen On` | the wake key (`KEY_INFO`): brings the screen back from audio only (on a lit screen it shows the info banner) |
+
+The TV takes about a second to blank the screen after `KEY_AUDIO`, and drops a key sent in that time: the
+screen then stays off when that key was meant to bring it back. So any key after `KEY_AUDIO` waits until
+1.5 s have passed.
 | `PowerOn` / `PowerOff` | the power key only when the TV reports the other state (`gettvinfo`); `PowerOn` sends Wake-on-LAN when the TV is off the network or does not answer |
 | `PowerToggle` | the power key; Wake-on-LAN when the TV is off the network |
 | `HDMI 1`-`HDMI 4`, `TV`, `AV` | switch input |

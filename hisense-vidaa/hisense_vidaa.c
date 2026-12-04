@@ -1027,6 +1027,8 @@ static const map_t s_keys[] = {
     {"Play", "KEY_PLAY"}, {"Pause", "KEY_PAUSE"}, {"Stop", "KEY_STOP"}, {"FastForward", "KEY_FORWARDS"},
     {"Rewind", "KEY_BACK"}, {"Red", "KEY_RED"}, {"Green", "KEY_GREEN"}, {"Yellow", "KEY_YELLOW"}, {"Blue", "KEY_BLUE"},
     {"Subtitle", "KEY_SUBTITLE"}, {"Captions", "KEY_SUBTITLE"}, {"Info", "KEY_INFO"},
+    {"Guide", "KEY_EPG"}, {"EPG", "KEY_EPG"}, {"Teletext", "KEY_TXT"}, {"Text", "KEY_TXT"}, {"Dash", "KEY_CHANNELDOT"},
+    {"Audio Only", "KEY_AUDIO"}, {"AudioOnly", "KEY_AUDIO"}, {"PVR", "KEY_PVR"}, {"TimeShift", "KEY_TIMESHIFT"},
     {"0", "KEY_0"}, {"1", "KEY_1"}, {"2", "KEY_2"}, {"3", "KEY_3"}, {"4", "KEY_4"}, {"5", "KEY_5"}, {"6", "KEY_6"},
     {"7", "KEY_7"}, {"8", "KEY_8"}, {"9", "KEY_9"}, {NULL, NULL}
 };
@@ -1068,6 +1070,35 @@ static int send_to(const char *host, const char *service, const char *action, co
         if (tv_publish(service, action, payload) == 0) return 0;
     }
     return -1;
+}
+
+/* Waits ms, keeping the session serviced while it is up */
+static void wait_ms(int ms) {
+    uint64_t end = plg_mono_ms() + (uint64_t)(ms > 0 ? ms : 0);
+    for (;;) {
+        uint64_t now = plg_mono_ms();
+        if (now >= end) return;
+        int left = (int)(end - now);
+        if (s_tls.fd >= 0) pump(left, NULL);
+        else poll(NULL, 0, left);
+    }
+}
+
+/* Audio only (KEY_AUDIO) blanks the panel over about a second; a key in that time is lost, and
+ * the screen stays off when that key was meant to bring it back. So a key after KEY_AUDIO waits
+ * until the TV is done. */
+#ifndef AUDIO_SETTLE_MS
+#define AUDIO_SETTLE_MS 1500
+#endif
+#define WAKE_GAP_MS 600
+static uint64_t s_settle_until;
+
+static int send_key(const char *host, const char *k) {
+    uint64_t now = plg_mono_ms();
+    if (s_settle_until > now) wait_ms((int)(s_settle_until - now));
+    int r = send_to(host, "remote_service", "sendkey", k);
+    if (r == 0 && strcmp(k, "KEY_AUDIO") == 0) s_settle_until = plg_mono_ms() + AUDIO_SETTLE_MS;
+    return r;
 }
 
 /* The app of the TV's applist whose name (any case, spaces ignored) or appId is want, as the
@@ -1310,11 +1341,25 @@ static void handle(const char *buf) {
     }
     char payload[2200];
 
+    /* Audio only as a state, not a toggle: "Audio Only On" first wakes the screen (any key does),
+     * so KEY_AUDIO always lands on a lit screen and blanks it; "Screen On" is that wake key */
+    if (plg_streq(cmd, "Audio Only On") || plg_streq(cmd, "AudioOnlyOn")) {
+        if (!plg_once(&m)) return;
+        if (send_key(m.host, "KEY_INFO") != 0) { vlog("[-] " ID ": Audio Only On: %s did not answer\n", m.host); return; }
+        wait_ms(WAKE_GAP_MS);
+        if (send_key(m.host, "KEY_AUDIO") != 0) vlog("[-] " ID ": Audio Only On: KEY_AUDIO not sent\n");
+        return;
+    }
+    if (plg_streq(cmd, "Screen On") || plg_streq(cmd, "ScreenOn")) {
+        if (plg_once(&m) && send_key(m.host, "KEY_INFO") != 0) vlog("[-] " ID ": Screen On: %s did not answer\n", m.host);
+        return;
+    }
+
     const char *k = lookup(s_keys, cmd);
     if (!k && plg_prefix(cmd, "KEY_")) k = cmd;
     if (k) {
         if (m.is_release || (m.is_repeat && !repeats(k))) return;
-        if (send_to(m.host, "remote_service", "sendkey", k) == 0) return;
+        if (send_key(m.host, k) == 0) return;
         if (strcmp(k, "KEY_POWER") == 0 && !m.is_repeat) {
             /* off the network: the power key can only mean on */
             char mac[32];
