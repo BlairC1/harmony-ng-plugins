@@ -163,6 +163,14 @@
         "keyCode": "PLUGIN:hisense-vidaa:Info"
       },
       {
+        "name": "Input",
+        "keyCode": "PLUGIN:hisense-vidaa:Input"
+      },
+      {
+        "name": "Channel List",
+        "keyCode": "PLUGIN:hisense-vidaa:Channel List"
+      },
+      {
         "name": "Guide",
         "keyCode": "PLUGIN:hisense-vidaa:Guide"
       },

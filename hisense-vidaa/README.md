@@ -44,7 +44,7 @@ one, then the two older ones. The oldest firmware, which has no dynamic login at
 
 | Command | Action |
 |---|---|
-| `Up` `Down` `Left` `Right` (`DirectionUp`...) `Select` `Back` `Exit` `Home` `Menu` `Info` `Subtitle` `Guide` (`KEY_EPG`) `Teletext` (`KEY_TXT`) `Dash` (`KEY_CHANNELDOT`) `PVR` `TimeShift` | remote keys |
+| `Up` `Down` `Left` `Right` (`DirectionUp`...) `Select` `Back` `Exit` `Home` `Menu` `Info` `Subtitle` `Input` (`KEY_INPUT`, the input list) `Channel List` (`KEY_CHLIST`, on the TV's tuner) `Guide` (`KEY_EPG`) `Teletext` (`KEY_TXT`) `Dash` (`KEY_CHANNELDOT`) `PVR` `TimeShift` | remote keys |
 | `VolumeUp` `VolumeDown` `VolumeMute` `ChannelUp` `ChannelDown` `Play` `Pause` `Stop` `FastForward` `Rewind` `0`-`9` `Red` `Green` `Yellow` `Blue` | remote keys; arrows, volume, channels and seeking repeat while held |
 | `KEY_<NAME>` | any VIDAA key name as written (`KEY_ZOOMIN`, `KEY_OK_LONG_PRESS`, ...) |
 | `Audio Only` (`KEY_AUDIO`) | screen off, sound on (toggles; any key turns the screen back on). Not in the published key lists. |

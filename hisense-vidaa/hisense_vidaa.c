@@ -1027,6 +1027,7 @@ static const map_t s_keys[] = {
     {"Play", "KEY_PLAY"}, {"Pause", "KEY_PAUSE"}, {"Stop", "KEY_STOP"}, {"FastForward", "KEY_FORWARDS"},
     {"Rewind", "KEY_BACK"}, {"Red", "KEY_RED"}, {"Green", "KEY_GREEN"}, {"Yellow", "KEY_YELLOW"}, {"Blue", "KEY_BLUE"},
     {"Subtitle", "KEY_SUBTITLE"}, {"Captions", "KEY_SUBTITLE"}, {"Info", "KEY_INFO"},
+    {"Input", "KEY_INPUT"}, {"Source", "KEY_INPUT"}, {"Channel List", "KEY_CHLIST"}, {"ChannelList", "KEY_CHLIST"},
     {"Guide", "KEY_EPG"}, {"EPG", "KEY_EPG"}, {"Teletext", "KEY_TXT"}, {"Text", "KEY_TXT"}, {"Dash", "KEY_CHANNELDOT"},
     {"Audio Only", "KEY_AUDIO"}, {"AudioOnly", "KEY_AUDIO"}, {"PVR", "KEY_PVR"}, {"TimeShift", "KEY_TIMESHIFT"},
     {"0", "KEY_0"}, {"1", "KEY_1"}, {"2", "KEY_2"}, {"3", "KEY_3"}, {"4", "KEY_4"}, {"5", "KEY_5"}, {"6", "KEY_6"},
