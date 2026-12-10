@@ -1,7 +1,8 @@
 From 880a5fb48511902ca68d95b5745627aaa86122d0 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 11 Dec 2026 07:59:04 +1100
-Subject: [PATCH] feat(remote): Touch Lock, the stock firmware's screen lock
+Subject: [PATCH 1/2] feat(remote): Touch Lock, the stock firmware's screen
+ lock
 
 Settings > Touch > Touch Lock (off by default). With it on, every blank
 locks the screen: a touch scrolls, sends and opens nothing (a tap shows
@@ -621,6 +622,35 @@ index 00000000..e833fc8c
 +    printf(s_fail ? "[-] test_remote_touch_lock FAILED\n" : "[+] test_remote_touch_lock passed\n");
 +    return s_fail;
 +}
+-- 
+2.43.0
+
+
+From 9bd9941eae60edc143529ec949c211a57b417e16 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 08:02:44 +1100
+Subject: [PATCH 2/2] fix(remote_render): host stubs for Touch Lock
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01P9giRY2PSVKasjNWqCRgnq
+---
+ tools/remote_render/host_platform.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/tools/remote_render/host_platform.c b/tools/remote_render/host_platform.c
+index cca016a2..72a35abe 100644
+--- a/tools/remote_render/host_platform.c
++++ b/tools/remote_render/host_platform.c
+@@ -23,6 +23,9 @@ void trigger_manual_suspend_to_ram(void) {}
+ void remote_hardware_cleanup(void) {}
+ void init_gyro_interrupt(void) {}
+ void remote_haptic_tap(void) {}
++/* Touch Lock (remote_input.c): the renderer draws the padlock from the state it was given */
++bool touch_lock_active(void) { return g_touch_locked && g_touch_lock_enabled && g_touch_enabled; }
++bool touch_lock_unlock(void) { bool was = g_touch_locked; g_touch_locked = false; return was; }
+ 
+ int build_combined_activity_sequence(const char *from_id, const char *to_id, rf_act_step_t *out_steps,
+                                      int max_steps, uint32_t *out_total_ms) {
 -- 
 2.43.0
 
