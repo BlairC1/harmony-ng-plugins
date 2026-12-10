@@ -1,7 +1,7 @@
 {
   "id": "onkyo-avr",
   "name": "Onkyo / Integra / Pioneer receiver",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Harmony-NG Community",
   "description": "Control Onkyo, Integra and Pioneer (2016 and later) AV receivers over eISCP (TCP 60128): power, inputs, listening modes, menus, Dirac slots and any ISCP command, with volume, levels and menu arrows repeating while a remote key is held.",
   "homepage": "https://github.com/iranl/harmony-ng-plugins/tree/main/onkyo-avr",

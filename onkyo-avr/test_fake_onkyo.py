@@ -99,6 +99,12 @@ try:
     check('unknown command: logged, nothing sent', wait_for(lambda: p.logged('unknown command NoSuchKey'))
           and AVR.get(0.4) is None)
 
+    kept = AVR.conns
+    time.sleep(2.5)
+    p.send('VolumeDown', config=cfg)
+    check('the connection is kept between bursts of keys (no new one after a pause)',
+          AVR.get() == 'MVLDOWN' and AVR.conns == kept)
+
     AVR.drop = True
     before = AVR.conns
     p.send('VolumeUp', config=cfg)

@@ -11,20 +11,22 @@
  * ("iscp:SLI2B", "iscp:DSSC01"). A raw command repeats when held when it is one of the levels,
  * tuning or arrows below ("iscp:MVLUP1" too).
  *
- * One TCP connection, opened on the first command and kept while keys come; closed after
- * IDLE_MS without one, or when the receiver drops it (it allows a few clients at a time). What the
- * receiver sends back is read and dropped. */
+ * One TCP connection, opened on the first command and kept open, as Home Assistant's Onkyo
+ * integration does: the receiver's network module takes only a few clients, and a new connection
+ * for every burst of key presses (a TCP device's, or this plugin's before 1.1.0, closed after 15 s
+ * without a key) left the TX-RZ30's network part hung ("Please wait" in Setup) until a power cycle.
+ * It is opened again on the next command when the receiver drops it; TCP keepalive notices a
+ * receiver that went away without closing it. What the receiver sends back is read and dropped. */
 #include "plugin.h"
 
 #define ID "onkyo-avr"
 #define EISCP_PORT 60128
 #define CONNECT_MS 1500
-#define IDLE_MS 15000
+#define KEEPALIVE_IDLE_S 60   /* TCP keepalive: first probe after 60 s quiet, then every 10 s, 3 tries */
 
 static int s_fd = -1;
 static char s_host[64];
 static int s_port;
-static uint64_t s_last_ms;
 
 /* Hub command name -> ISCP command (without "!1" and the end of line) */
 static const struct { const char *name, *iscp; } s_cmds[] = {
@@ -89,6 +91,11 @@ static int link_open(const char *host, int port) {
         printf("[-] " ID ": no connection to %s:%d\n", host, port);
         return -1;
     }
+    int on = 1, idle = KEEPALIVE_IDLE_S, intvl = 10, cnt = 3;
+    setsockopt(s_fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
+    setsockopt(s_fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+    setsockopt(s_fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl));
+    setsockopt(s_fd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof(cnt));
     snprintf(s_host, sizeof(s_host), "%s", host);
     s_port = port;
     printf("[*] " ID ": connected to %s:%d\n", host, port);
@@ -112,7 +119,6 @@ static int send_iscp(const char *host, int port, const char *iscp) {
     for (int attempt = 0; attempt < 2; attempt++) {
         if (link_open(host, port) != 0) return -1;
         if (plg_send_all(s_fd, pkt, 16 + dlen) == 0) {
-            s_last_ms = plg_mono_ms();
             return 0;
         }
         link_close("send failed"); /* a link the receiver closed: once more on a new one */
@@ -170,7 +176,6 @@ int main(int argc, char **argv) {
         if (r > 0) handle(buf);
         if (s_fd >= 0) {
             if (link_drain() != 0) link_close("dropped by the receiver");
-            else if (plg_mono_ms() - s_last_ms > IDLE_MS) link_close(NULL);
         }
     }
     link_close(NULL);

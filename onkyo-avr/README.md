@@ -40,7 +40,9 @@ The full list is in `manifest.json` and in `s_cmds` in `onkyo_avr.c`.
 
 ## How it works
 
-One TCP connection, opened on the first command and kept while keys come, so held keys go out
-without a new connection each time; it is closed after 15 seconds without a command, or when the
-receiver drops it (a new one carries the next command). What the receiver sends back is read and
-dropped.
+One TCP connection, opened on the first command and then kept open, as Home Assistant's Onkyo
+integration does. Onkyo's network module accepts only a few clients, and opening a new connection
+for every burst of key presses (as a TCP device does, and this plugin did before 1.1.0) left a
+TX-RZ30's network part hung, with "Please wait" in the Setup menu, until the receiver was unplugged.
+When the receiver drops the connection, a new one carries the next command; TCP keepalive notices
+a receiver that disappeared without closing it. What the receiver sends back is read and dropped.
