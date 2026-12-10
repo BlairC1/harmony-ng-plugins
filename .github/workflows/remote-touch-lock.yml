@@ -1,0 +1,46 @@
+# Test build only (not for upstream): harmony-ng v4.0.0 remote image with the Touch Lock patch,
+# to install on one remote by hand. The patch is BlairC1's branch feat/touch-lock, backported.
+name: Remote test build (Touch Lock on v4.0.0)
+on:
+  push:
+    branches: [ build/remote-touch-lock ]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: plugins
+      - name: Check out harmony-ng v4.0.0
+        run: git clone --depth 1 --branch v4.0.0 https://github.com/iranl/harmony-ng.git hng
+      - name: Apply the Touch Lock patch
+        working-directory: hng
+        run: |
+          git -c user.name=ci -c user.email=ci@example.invalid am "$GITHUB_WORKSPACE/plugins/remote-test-builds/touch-lock-v4.0.0.patch"
+          git log --oneline -2
+      - name: Install Bootlin ARMv5 uClibc toolchain
+        working-directory: hng
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq flex bison bc xz-utils
+          mkdir -p build/toolchains
+          curl -fsSL -o "$RUNNER_TEMP/toolchain.tar.bz2" "https://toolchains.bootlin.com/downloads/releases/toolchains/armv5-eabi/tarballs/armv5-eabi--uclibc--stable-2017.05-toolchains-1-1.tar.bz2"
+          echo "9afe6d92b2fdb5eee75c90f776374d19aa1203d5679651b289a4030dc9982036  $RUNNER_TEMP/toolchain.tar.bz2" | sha256sum -c -
+          tar -xjf "$RUNNER_TEMP/toolchain.tar.bz2" -C build/toolchains/
+      - name: Build the remote image
+        working-directory: hng
+        run: |
+          chmod +x build/*.sh
+          ./build/compile_all.sh remote
+          file remote/bin/remote_ui
+          ls -l remote/bin/remote_ui.ota.gz
+          sha256sum remote/bin/remote_ui.ota.gz | tee remote/bin/remote_ui.ota.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: remote-touch-lock-v4.0.0
+          path: |
+            hng/remote/bin/remote_ui.ota.gz
+            hng/remote/bin/remote_ui.ota.gz.sha256
