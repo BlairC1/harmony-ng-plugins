@@ -50,6 +50,9 @@ gcc -Wall -Werror "$ROOT/roku-ecp/roku_ecp.c" -o "$WORK/roku_ecp"
 timeout 60 python3 "$ROOT/roku-ecp/test_fake_roku.py" "$WORK/roku_ecp" "$WORK/roku_e2e" || {
     echo "--- plugin log ---"; cat "$WORK/roku_e2e/plugin.log"; exit 1; }
 
+echo "[*] hisense-vidaa self-check"
+gcc -Wall -Werror -Wno-unused-function -I"$BEARSSL_DIR/inc" -I"$ROOT/common" "$ROOT/hisense-vidaa/test_hisense_vidaa.c" "$LIB" -o "$WORK/vidaa_selfcheck"
+"$WORK/vidaa_selfcheck"
 echo "[*] ps5-wake self-check"
 gcc -Wall -Werror -Wno-unused-function "$ROOT/ps5-wake/test_ps5_wake.c" -o "$WORK/ps5_selfcheck"
 "$WORK/ps5_selfcheck"
@@ -85,6 +88,8 @@ gcc -Wall -Werror -Wno-unused-function -I"$BEARSSL_DIR/inc" -I"$ROOT/common" "$R
 
 build_tv apple-tv apple_tv.c test_fake_apple_tv.py
 build_tv sony-bravia sony_bravia.c test_fake_bravia.py -DBRAVIA_PORT=18080
+build_tv hisense-vidaa hisense_vidaa.c test_fake_vidaa.py -DPING_IDLE_MS=1500 -DHUB_API_PORT=18089 \
+    -DVIDAA_DEVICES_JSON="\"$WORK/hisense-vidaa_e2e/devices.json\""
 build_tv fire-tv fire_tv.c test_fake_fire_tv.py -DTV_PORT=18080 -DDIAL_PORT=18009 -DWAKE_WAIT_MS=1500
 echo "[*] android-adb self-check"
 gcc -Wall -Werror -Wno-unused-function -I"$BEARSSL_DIR/inc" -I"$ROOT/common" \
