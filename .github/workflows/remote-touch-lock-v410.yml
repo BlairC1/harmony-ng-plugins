@@ -1,6 +1,6 @@
-# Test build only (not for upstream): harmony-ng v4.0.1 remote images with the Touch Lock patch
-# (BlairC1's branch touch-lock-v4.0.1), to install on one remote by hand.
-name: Remote test build (Touch Lock on v4.0.1)
+# Test build only (not for upstream): harmony-ng v4.1.0 remote images with the Touch Lock patch
+# (BlairC1's branch touch-lock-v4.1.0), to install on one remote by hand.
+name: Remote test build (Touch Lock on v4.1.0)
 on:
   push:
     branches: [ build/remote-touch-lock ]
@@ -14,12 +14,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: plugins
-      - name: Check out harmony-ng v4.0.1
-        run: git clone --depth 1 --branch v4.0.1 https://github.com/iranl/harmony-ng.git hng
+      - name: Check out harmony-ng v4.1.0
+        run: git clone --depth 1 --branch v4.1.0 https://github.com/iranl/harmony-ng.git hng
       - name: Apply the Touch Lock patch
         working-directory: hng
         run: |
-          git -c user.name=ci -c user.email=ci@example.invalid am "$GITHUB_WORKSPACE/plugins/remote-test-builds/touch-lock-v4.0.1.patch"
+          git -c user.name=ci -c user.email=ci@example.invalid am "$GITHUB_WORKSPACE/plugins/remote-test-builds/touch-lock-v4.1.0.patch"
           git log --oneline -2
       - name: Install Bootlin ARMv5 uClibc toolchain (2026.08-1)
         working-directory: hng
@@ -39,5 +39,5 @@ jobs:
           (cd out && sha256sum * | tee SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: remote-touch-lock-v4.0.1
+          name: remote-touch-lock-v4.1.0
           path: hng/out/

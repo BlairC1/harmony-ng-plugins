@@ -1,0 +1,870 @@
+From 070576ad394cd6c55cbcc95305dda4babf188456 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 10:23:05 +1100
+Subject: [PATCH] feat(remote): Touch Lock, the stock firmware's screen lock,
+ on 4.1.0
+
+Settings > Controls > Touch Lock (off by default). Every blank locks the
+screen: a lock screen covers the page, touches and the capacitive keys do
+nothing, a sideways swipe of 70 px or any hard key unlocks. A touch that
+began locked stays the lock's to its lift, so no page drag, press
+highlight, slider or app sees it. Saved on the remote (touch_lock).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01P9giRY2PSVKasjNWqCRgnq
+---
+ docs/REMOTE.md                                |   5 +-
+ payload/source/remote/remote_config.c         |   3 +
+ payload/source/remote/remote_i18n.c           |   6 +
+ payload/source/remote/remote_i18n.h           |   3 +
+ payload/source/remote/remote_input.c          |  93 ++++++++++
+ payload/source/remote/remote_input.h          |  10 ++
+ payload/source/remote/remote_main.c           |  25 ++-
+ payload/source/remote/remote_power.c          |   1 +
+ payload/source/remote/remote_state.c          |   4 +
+ payload/source/remote/remote_state.h          |   3 +
+ payload/source/remote/remote_ui.c             |  67 +++++++
+ payload/source/remote/remote_ui.h             |   1 +
+ payload/source/remote/remote_ui_settings.c    |  26 +--
+ .../remote/remote_ui_settings_actions.c       |   5 +
+ tests/suite.d/60-remote.sh                    |   7 +
+ tests/test_remote_haptic.c                    |   2 +-
+ tests/test_remote_settings_screens.c          |   2 +-
+ tests/test_remote_touch_lock.c                | 167 ++++++++++++++++++
+ tools/remote_render/host_platform.c           |   8 +
+ tools/remote_render/remote_render.c           |   2 +-
+ tools/remote_render/render_state.c            |  14 +-
+ 21 files changed, 435 insertions(+), 19 deletions(-)
+ create mode 100644 tests/test_remote_touch_lock.c
+
+diff --git a/docs/REMOTE.md b/docs/REMOTE.md
+index 52e85fe07..8cfde86c5 100644
+--- a/docs/REMOTE.md
++++ b/docs/REMOTE.md
+@@ -156,7 +156,7 @@ and from then on 300 s before the next one.
+   `/tmp/last_kmsg.log`; with Debug Logging on both go to `/data` instead. Everything in `/tmp` is
+   lost at a reboot (see the flight recorder below).
+ - **Files in `/data`**: `remote_settings.conf` (the settings, one `key=value` per line: `touch`,
+-  `physical_nav` (how the remote finds its navigation keys: `0` none, `1` the default keys everywhere, as the former switch, `2` per activity from the Hub), `cap_buttons`, `haptic` (vibration length in ms, `0` off), `touch_sens`, `gyro`, `deep_standby` (`-1` at once,
++  `physical_nav` (how the remote finds its navigation keys: `0` none, `1` the default keys everywhere, as the former switch, `2` per activity from the Hub), `cap_buttons`, `haptic` (vibration length in ms, `0` off), `touch_lock`, `touch_sens`, `gyro`, `deep_standby` (`-1` at once,
+   `0` never, or 15, 30, 60, 120, 240 minutes), `btn_backlight`, `clean_wake`, `night_start`, `night_end`,
+   `timeout`, `brightness`, `no_screen`, `log_level`, `debug_logging`, `confirm_act`, `slot`,
+   `language`, `theme`, `prefer_theme_icons`, `snap_rows`, `layout` (`theme`, `list`, `grid`, `carousel`), `order` (`yours`, `used`),
+@@ -418,7 +418,7 @@ The remote's settings menu has six categories (`payload/source/remote/remote_ui_
+ [SETTINGS]
+   ├── 1. Preferences   --> Switch activity, language, sync with Hub, activity order, number pad
+   ├── 2. Display       --> Brightness, timeout, key lights, text size, home layout, theme
+-  ├── 3. Controls      --> Touchscreen, touch keys, sensitivity, key navigation, vibration, Devices key (Home key on the Ultimate and Touch)
++  ├── 3. Controls      --> Touchscreen, touch keys, sensitivity, key navigation, vibration, Devices key (Home key on the Ultimate and Touch), Touch Lock
+   ├── 4. Power         --> Raise to wake, Clean Wake, deep standby, battery level, battery display, suspend
+   ├── 5. System        --> Hub pairing, debug log, clock, learn infrared, restart, factory reset
+   └── 6. Updates       --> Install from Hub, check for updates
+@@ -500,6 +500,7 @@ settings does not restore the schedule. The schedule itself uses no extra RF fie
+ - **`Touch Sensitivity`**: `[ LOW ]`, `[ NORMAL ]`, `[ HIGH ]`. Adjusts tap slop tolerances and swipe thresholds.
+ - **`Vibration`**: `[ OFF ]` (default), `[ 20 ms ]`, `[ 40 ms ]` or `[ 80 ms ]`; each tap on the row steps to the next length and gives one pulse of it. A pulse of the vibration motor when an on-screen button sends a command (an activity, a command of a device or of the running activity) and on the two capacitive keys below the display; menus, swipes and the hard keys give none. A key or on-screen button with a long press also gives one when the long press fires, so it can be let go: the Hub recognises the long press and tells the remote (`RF_MSG_KEY_FEEDBACK`, docs/HARMONY_RF_PROTOCOL.md 5.2), which needs this version or newer on both. The remote has a TI DRV2605 driving an LRA motor: `remote_ui` writes the driver's timed command to `/dev/drv2605` (`03`, then the length in ms, little endian), which returns at once.
+ - **`Devices key`** (**`Home key`** on the Ultimate and Touch): `[ DEVICES ]` or `[ ACTIVITIES ]`: choose where the right capacitive key (`KEY_HOME`, 102) takes you. The row and the key hints name the capacitive keys as the remote prints them, from its skin id: Activities and Devices on the Elite, 950 and Pro 2400 (and when the skin cannot be read), a star and a house on the Ultimate and Touch. With Activities selected, both capacitive keys open the activity list. In the carousel, the running activity is selected. Home still opens Devices if no activities are configured. To reach all devices with touch enabled and no navigation keys, open the top level of Settings and press `Prev Tab`. The remote remembers the choice separately for each interface. Harmony-NG defaults to Devices (`home_key_activities`). Original defaults to Activities (`original_home_activities`), with Devices available from the left footer button. Both preferences are local and reset to their defaults after a factory reset. Home commands inside activities are unchanged.
++- **`Touch Lock`**: `[ OFF ]` (default) or `[ ON ]`, the stock firmware's screen lock. With it on, every blank locks the screen, so the hand that picks the remote up (and wakes it by tilt, a tap or the dock) presses nothing under it. While locked a lock screen covers the page below the status bar (a large padlock, `Locked`, the running activity and a `Swipe to unlock` track), and a touch scrolls, sends and opens nothing: a tap lights the track, and the capacitive keys below the display do nothing either. A swipe left or right of 70 px or more anywhere on the screen unlocks (the padlock and the track follow the finger), and so does any hard key, which still acts (volume and the D-pad work without unlocking first). A touch that began locked stays the lock's when a key unlocks during it. Turning it on does not lock the screen in use; turning it off unlocks at once. Saved on the remote only (`touch_lock` in `remote_settings.conf`); the Hub's settings push does not carry it. The host renderer draws it with `--view locked` and `--view locked-hint` (`--scroll PX` drags it).
+ 
+ ### 4. Power
+ - **`Tilt / Pickup Wake`**: `[ ON ]` or `[ OFF ]`. LIS3DH lift-to-wake while the screen is off. The
+diff --git a/payload/source/remote/remote_config.c b/payload/source/remote/remote_config.c
+index 6983ef5bf..47e19b30f 100644
+--- a/payload/source/remote/remote_config.c
++++ b/payload/source/remote/remote_config.c
+@@ -1259,6 +1259,7 @@ void load_settings_conf(void) {
+                 g_nav_keys_per_activity = (val == RF_NAV_KEYS_PER_ACTIVITY);
+             }
+             else if (strcmp(key, "cap_buttons") == 0 || strcmp(key, "capacitive_buttons") == 0) g_cap_buttons_enabled = (val != 0);
++            else if (strcmp(key, "touch_lock") == 0) g_touch_lock_enabled = (val != 0);
+             else if (strcmp(key, "haptic") == 0) g_haptic_ms = (val == 20 || val == 40 || val == 80) ? val : 0;
+             else if (strcmp(key, "touch_sens") == 0) g_touch_sensitivity = (val >= 1 && val <= 3) ? val : 2;
+             else if (strcmp(key, "gyro") == 0) g_gyro_enabled = (val != 0);
+@@ -1358,6 +1359,7 @@ void save_settings_conf(void) {
+         "original_home_activities=%d\n"
+         "home_key_activities=%d\n"
+         "haptic=%d\n"
++        "touch_lock=%d\n"
+         "touch_sens=%d\n"
+         "gyro=%d\n"
+         "deep_standby=%d\n"
+@@ -1398,6 +1400,7 @@ void save_settings_conf(void) {
+         g_original_home_activities ? 1 : 0,
+         g_home_key_activities ? 1 : 0,
+         g_haptic_ms,
++        g_touch_lock_enabled ? 1 : 0,
+         g_touch_sensitivity,
+         g_gyro_enabled ? 1 : 0,
+         g_deep_standby_min,
+diff --git a/payload/source/remote/remote_i18n.c b/payload/source/remote/remote_i18n.c
+index 043fc2fe9..68df86307 100644
+--- a/payload/source/remote/remote_i18n.c
++++ b/payload/source/remote/remote_i18n.c
+@@ -199,6 +199,8 @@ static const char * const g_remote_strings[STR_COUNT][REMOTE_LANG_COUNT] = {
+     { "Sensitivity", "Touch-Empfindlichkeit", "Sensibilite tactile", "Aanraakgevoeligheid", "Sensibilidad tactil", "Sensibilita tocco", "רגישות מגע" },
+     /* STR_HAPTIC_FEEDBACK */
+     { "Vibration", "Vibration", "Vibration", "Trillen", "Vibracion", "Vibrazione", "רטט" },
++    /* STR_TOUCH_LOCK */
++    { "Touch Lock", "Touch-Sperre", "Verrou tactile", "Aanraakslot", "Bloqueo tactil", "Blocco touch", "נעילת מגע" },
+ 
+     /* STR_TILT_WAKE */
+     { "Raise to wake", "Beim Anheben wecken", "Reveil au mouvement", "Ontwaken bij optillen", "Encender al mover", "Risveglio al movimento", "התעוררות בהרמה" },
+@@ -264,6 +266,10 @@ static const char * const g_remote_strings[STR_COUNT][REMOTE_LANG_COUNT] = {
+     { "Restoring stock & rebooting...", "Werkseinstellung & Neustart...", "Restauration Logitech...", "Herstellen en herstarten...", "Restaurando y reiniciando...", "Ripristino e riavvio...", "משחזר למקור ומאתחל..." },
+     /* STR_NOTICE_LANG_CHANGED */
+     { "Language changed", "Sprache geaendert", "Langue modifiee", "Taal gewijzigd", "Idioma cambiado", "Lingua modificata", "השפה שונתה" },
++    /* STR_NOTICE_SWIPE_UNLOCK */
++    { "Swipe to unlock", "Zum Entsperren wischen", "Glissez pour deverrouiller", "Veeg om te ontgrendelen", "Desliza para desbloquear", "Scorri per sbloccare", "החלק לביטול הנעילה" },
++    /* STR_LOCKED */
++    { "Locked", "Gesperrt", "Verrouille", "Vergrendeld", "Bloqueado", "Bloccato", "נעול" },
+     /* STR_KEY_HINT_TITLE */
+     { "Remote shortcuts", "Navigation geaendert", "Navigation deplacee", "Navigatie verplaatst", "Navegacion movida", "Navigazione spostata", "ניווט בשלט" },
+     /* STR_KEY_HINT_ACTIVITIES */
+diff --git a/payload/source/remote/remote_i18n.h b/payload/source/remote/remote_i18n.h
+index 149d269ff..e3d554916 100644
+--- a/payload/source/remote/remote_i18n.h
++++ b/payload/source/remote/remote_i18n.h
+@@ -131,6 +131,7 @@ typedef enum {
+     STR_CAP_BUTTONS,
+     STR_TOUCH_SENSITIVITY,
+     STR_HAPTIC_FEEDBACK,
++    STR_TOUCH_LOCK,
+ 
+     /* Settings POWER subview */
+     STR_TILT_WAKE,
+@@ -171,6 +172,8 @@ typedef enum {
+     STR_NOTICE_RESTARTING,
+     STR_NOTICE_RESTORING,
+     STR_NOTICE_LANG_CHANGED,
++    STR_NOTICE_SWIPE_UNLOCK,
++    STR_LOCKED,
+ 
+     /* One-time key hint after the dock was removed */
+     STR_KEY_HINT_TITLE,
+diff --git a/payload/source/remote/remote_input.c b/payload/source/remote/remote_input.c
+index 5e42989c1..9af08d867 100644
+--- a/payload/source/remote/remote_input.c
++++ b/payload/source/remote/remote_input.c
+@@ -423,6 +423,90 @@ static bool stock_power_hit(int idx, int x, int y) {
+            y >= UI_CONTENT_Y && y < STOCK_FOOTER_Y && y >= top && y < top + STOCK_ICON_SIZE;
+ }
+ 
++/* Touch Lock (Settings, TOUCH), the stock firmware's screen lock: every blank locks the screen,
++ * so a hand reaching for the remote does not press what is under it on the wake. While locked the
++ * lock screen covers the page (render_lock_screen) and a touch scrolls, sends and opens nothing (a
++ * tap lights the hint); a swipe left or right anywhere on the screen, or any hard key, unlocks.
++ * The capacitive keys below the display count as touch. */
++#define TOUCH_LOCK_SWIPE_PX 70  /* of 240: a deliberate sideways swipe, about a third of the screen */
++#define TOUCH_LOCK_HINT_MS 1200 /* a tap or a short swipe lights the hint this long */
++
++static bool s_touch_began_locked;
++static int s_lock_drag_dx;          /* the lock screen follows a locked finger sideways */
++static uint64_t s_lock_hint_until_ms;
++
++bool touch_lock_active(void) {
++    return g_touch_locked && g_touch_lock_enabled && g_touch_enabled;
++}
++
++void touch_lock_engage(void) {
++    s_touch_began_locked = false;
++    s_lock_drag_dx = 0;
++    g_touch_locked = g_touch_lock_enabled && g_touch_enabled;
++}
++
++int touch_lock_drag_dx(void) {
++    return touch_lock_active() ? s_lock_drag_dx : 0;
++}
++
++bool touch_lock_hint_lit(void) {
++    return touch_lock_active() && get_monotonic_ms() < s_lock_hint_until_ms;
++}
++
++static void touch_lock_hint(void) {
++    s_lock_hint_until_ms = get_monotonic_ms() + TOUCH_LOCK_HINT_MS;
++    g_screen_dirty = true;
++}
++
++bool touch_lock_unlock(void) {
++    /* a touch already down stays the lock's (touch_lock_lift) */
++    s_lock_drag_dx = 0;
++    if (!g_touch_locked) return false;
++    g_touch_locked = false;
++    g_screen_dirty = true; /* the padlock goes */
++    return true;
++}
++
++bool touch_lock_touch_down(void) {
++    s_touch_began_locked = touch_lock_active();
++    s_lock_drag_dx = 0;
++    return s_touch_began_locked;
++}
++
++bool touch_lock_owns_touch(void) {
++    return s_touch_began_locked;
++}
++
++void touch_lock_touch_move(int x, int y) {
++    (void)y;
++    if (!s_touch_began_locked || !touch_lock_active()) return;
++    int dx = x - g_touch_down_x;
++    if (dx != s_lock_drag_dx) {
++        s_lock_drag_dx = dx;
++        g_screen_dirty = true;
++    }
++}
++
++/* A lift: true when the lock took the touch. A touch that began locked stays the lock's even
++ * when a hard key unlocked during it, so its lift is not a tap on what is under it. */
++static bool touch_lock_lift(int x, int y) {
++    bool began = s_touch_began_locked;
++    s_touch_began_locked = false;
++    if (!touch_lock_active()) return began;
++    int dx = x - g_touch_down_x;
++    int dy = y - g_touch_down_y;
++    s_lock_drag_dx = 0;
++    if (abs(dx) >= TOUCH_LOCK_SWIPE_PX && abs(dx) >= 2 * abs(dy)) {
++        printf("[*] Touch Lock: swipe %s (dx=%d) unlocks\n", dx > 0 ? "right" : "left", dx);
++        g_touch_locked = false;
++        s_lock_hint_until_ms = 0;
++    } else {
++        touch_lock_hint();
++    }
++    render_screen();
++    return true;
++}
++
+ void handle_screen_touch_tap(int x, int y) {
+     reset_idle_timer();
+     if (!g_screen_on) {
+@@ -431,6 +515,7 @@ void handle_screen_touch_tap(int x, int y) {
+         return;
+     }
+     if (!g_touch_enabled) return;
++    if (touch_lock_lift(x, y)) return;
+     if (g_is_switching_activity || g_is_syncing_config || g_is_ota_updating) return;
+ 
+     printf("[*] Touch tap: screen x=%d, y=%d (down at %d, %d)\n", x, y, g_touch_down_x, g_touch_down_y);
+@@ -719,6 +804,14 @@ void handle_screen_touch_tap(int x, int y) {
+ static void nav_step(int code);
+ 
+ void handle_navigation_key(int code, int value) {
++    if ((code == 102 || code == 364) && touch_lock_active()) {
++        if (value == 1) {
++            reset_idle_timer();
++            touch_lock_hint();
++        }
++        if (code == 364) g_act_key_down_ms = 0; /* its release opens nothing */
++        return;
++    }
+     if (value == 1 && g_cap_buttons_enabled && (code == 102 || code == 364)) remote_haptic_tap();
+     if (value == 1) { /* the Activities and Devices keys leave Help, the Sleep Timer and an app */
+         ui_help_close();
+diff --git a/payload/source/remote/remote_input.h b/payload/source/remote/remote_input.h
+index 5e44cd658..88559498e 100644
+--- a/payload/source/remote/remote_input.h
++++ b/payload/source/remote/remote_input.h
+@@ -19,6 +19,16 @@ bool remote_held_key_info(uint16_t *code_out, uint64_t *held_ms_out, unsigned *t
+ 
+ int find_touchscreen_fd(void);
+ void handle_screen_touch_tap(int x, int y);
++
++/* Touch Lock (Settings, TOUCH): locked on every blank, unlocked by a swipe up or a hard key */
++bool touch_lock_active(void);
++void touch_lock_engage(void);
++bool touch_lock_unlock(void);       /* true when it was locked */
++bool touch_lock_touch_down(void);   /* a touch begins: true when the lock takes it */
++bool touch_lock_owns_touch(void);   /* the touch that is down began locked */
++void touch_lock_touch_move(int x, int y); /* a locked finger moves: the lock screen follows it */
++int touch_lock_drag_dx(void);       /* how far the lock screen is dragged sideways */
++bool touch_lock_hint_lit(void);     /* a tap lit the "Swipe to unlock" hint */
+ /* A pulse of g_haptic_ms (the Vibration setting; none at 0): on-screen
+    buttons that send a command, the capacitive keys, and a long press the
+    Hub recognised (RF_MSG_KEY_FEEDBACK) */
+diff --git a/payload/source/remote/remote_main.c b/payload/source/remote/remote_main.c
+index 6b2f58af1..eae0dabfc 100644
+--- a/payload/source/remote/remote_main.c
++++ b/payload/source/remote/remote_main.c
+@@ -305,6 +305,15 @@ static bool s_page_drag;
+ /* The end of a touch: the gesture screen's (a swipe's key released, a tap sent), a drag of the home
+  * pages or a list that settles, anything else is a tap or swipe */
+ static void touch_released(void) {
++    /* Touch Lock: a touch that began locked is the lock's to its end, also when a hard key
++     * unlocked during it: no page, list, slider or app sees its lift */
++    if (touch_lock_owns_touch() && !s_touch_swallowed) {
++        g_touch_is_down = false;
++        g_touch_need_down_latch = false;
++        s_page_drag = false;
++        handle_screen_touch_tap(g_touch_cur_x, g_touch_cur_y);
++        return;
++    }
+     /* An evdev read burst can include movement and lift. Present the
+      * newest pending position while the finger still owns the page. */
+     if (s_page_drag && g_screen_dirty) render_screen();
+@@ -1141,6 +1150,12 @@ int main(int argc, char **argv) {
+                         if (ev.value != 1) continue;
+                     }
+ 
++                    /* Touch Lock: a hard key unlocks the screen and still acts. The capacitive keys
++                     * count as touch (handle_navigation_key) */
++                    if (ev.value == 1 && ev.code != 102 && ev.code != 364 && touch_lock_unlock()) {
++                        printf("[*] Touch Lock: hard key %d unlocks\n", ev.code);
++                    }
++
+                     if (g_is_switching_activity || g_is_syncing_config || g_is_ota_updating) continue;
+ 
+                     if (ev.value == 1 && (ui_charging_page_dismiss() || ui_key_hint_dismiss())) {
+@@ -1306,15 +1321,21 @@ int main(int argc, char **argv) {
+                         s_page_drag = false;
+                         g_touch_need_down_latch = false;
+                         printf("[*] Touch DOWN latched on SYN at (%d, %d)\n", g_touch_down_x, g_touch_down_y);
+-                        ui_press_begin();
+                         /* The gesture screen and the activity screen's handle take their touches
+                          * whole: no list or page scrolls under them */
+-                        if (!gestures_touch_down(g_touch_down_x, g_touch_down_y)) {
++                        bool locked = touch_lock_touch_down();
++                        if (!locked) ui_press_begin();
++                        if (locked) {
++                            /* Touch Lock: nothing lights up, scrolls or goes to the Hub under the
++                             * finger; the lift unlocks (a sideways swipe) or shows how */
++                        } else if (!gestures_touch_down(g_touch_down_x, g_touch_down_y)) {
+                             home_scroll_touch_down(g_touch_down_x, g_touch_down_y, g_touch_down_ms);
+                             list_scroll_touch_down(g_touch_down_x, g_touch_down_y, g_touch_down_ms);
+                             screen_btn_touch_down(g_touch_down_x, g_touch_down_y, g_touch_down_ms);
+                             ha_slider_touch_down(g_touch_down_x, g_touch_down_y);
+                         }
++                    } else if (g_touch_is_down && touch_lock_owns_touch()) {
++                        touch_lock_touch_move(g_touch_cur_x, g_touch_cur_y);
+                     } else if (g_touch_is_down && gestures_touch_active()) {
+                         /* a swipe goes to the Hub while the finger moves, not when it lifts */
+                         gestures_touch_move(g_touch_cur_x, g_touch_cur_y);
+diff --git a/payload/source/remote/remote_power.c b/payload/source/remote/remote_power.c
+index 4379aa76d..098b893d4 100644
+--- a/payload/source/remote/remote_power.c
++++ b/payload/source/remote/remote_power.c
+@@ -386,6 +386,7 @@ void fb_set_blank(bool blank) {
+                         g_battery_info.powersource, g_battery_info.charging);
+     } else {
+         s_last_blank_time_ms = now_ms;
++        touch_lock_engage(); /* Touch Lock: the next wake starts locked */
+         pthread_mutex_unlock(&g_render_mutex);
+         if (g_gyro_fd >= 0) {
+             struct input_event ev[16];
+diff --git a/payload/source/remote/remote_state.c b/payload/source/remote/remote_state.c
+index 9e4d3cc3a..7c0258889 100644
+--- a/payload/source/remote/remote_state.c
++++ b/payload/source/remote/remote_state.c
+@@ -118,6 +118,10 @@ uint16_t g_off_nav_keys[RF_NAV_ROLE_COUNT];
+ bool g_cap_buttons_enabled = true;
+ bool g_original_home_activities = true;
+ bool g_home_key_activities = false;
++/* Touch Lock (Settings, TOUCH): every wake locks the screen against touches until a sideways swipe
++ * or a hard key; g_touch_locked is the lock itself (remote_input.c) */
++bool g_touch_lock_enabled = false;
++bool g_touch_locked = false;
+ int g_haptic_ms = 0;   /* the Vibration setting: pulse length in ms (0 off, 20, 40 or 80) */
+ int g_touch_sensitivity = 2;   /* 1 = Low, 2 = Normal, 3 = High */
+ uint64_t g_last_switch_completed_ms = 0;
+diff --git a/payload/source/remote/remote_state.h b/payload/source/remote/remote_state.h
+index 80e5043f3..053585a49 100644
+--- a/payload/source/remote/remote_state.h
++++ b/payload/source/remote/remote_state.h
+@@ -341,6 +341,9 @@ extern bool g_original_home_activities;
+ static inline bool home_opens_activities(void) {
+     return g_theme.footer_navigation ? g_original_home_activities : g_home_key_activities;
+ }
++
++extern bool g_touch_lock_enabled;
++extern bool g_touch_locked;
+ extern int g_haptic_ms;
+ extern int g_touch_sensitivity;
+ extern uint64_t g_last_switch_completed_ms;
+diff --git a/payload/source/remote/remote_ui.c b/payload/source/remote/remote_ui.c
+index 16f59f018..dd0328ae4 100644
+--- a/payload/source/remote/remote_ui.c
++++ b/payload/source/remote/remote_ui.c
+@@ -10,6 +10,7 @@
+ #include "remote_present.h"
+ #include "remote_ui_scroll.h"
+ #include "remote_transition.h"
++#include "remote_input.h"
+ 
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -702,6 +703,7 @@ int ui_top_nav_pages(ui_view_t *out, int max, int *cur_idx) {
+ int activity_pages(int *current) {
+     /* Help and the Sleep Timer cover the page under them, where top-bar switching does not run */
+     if (ui_help_active() || ui_sleep_active()) return 0;
++    if (touch_lock_active()) return 0; /* the lock screen covers the pages */
+     return ui_top_nav_pages(NULL, 0, current);
+ }
+ 
+@@ -743,6 +745,7 @@ int page_dots_y(bool titled) {
+ 
+ static const char *page_title(ui_view_t page) {
+     if (page == VIEW_PAIRING || page == VIEW_NOT_PAIRED) return tr(STR_RF_PAIRING_LINK);
++    if (touch_lock_active()) return NULL; /* the lock screen has its own words */
+     if (ui_help_active() || ui_sleep_active()) return NULL;
+     switch (page) {
+         case VIEW_ACTIVITIES:     return tr(STR_ACTIVITIES);
+@@ -998,6 +1001,66 @@ void render_charging_page(void) {
+     ui_label(12, 198, 216, 32, tr(STR_CHARGING), &g_font_main, accent, true);
+ }
+ 
++/* A chevron 7 px wide and 12 high, pointing left or right, its tip at x */
++static void draw_chevron(int x, int cy, bool right, uint16_t col) {
++    for (int r = 0; r < 12; r++) {
++        int off = r < 6 ? r : 11 - r;     /* 0..5..0: the arms meet at the tip */
++        int px = right ? x - 6 + off : x + 6 - off - 2;
++        fb_fill_rect(px, cy - 6 + r, 3, 1, col);
++    }
++}
++
++/* Touch Lock's lock screen, over the whole page below the status bar: a large padlock, "Locked",
++ * the running activity and a track with "Swipe to unlock" between chevrons. The padlock and the
++ * track follow a locked finger sideways, as the stock remote's lock slides. */
++void render_lock_screen(void) {
++    int dx = touch_lock_drag_dx();
++    if (dx > FB_WIDTH / 2) dx = FB_WIDTH / 2;
++    if (dx < -FB_WIDTH / 2) dx = -FB_WIDTH / 2;
++    fb_fill_rect(0, 35, FB_WIDTH, FB_HEIGHT - 35, RGB_BG);
++
++    /* the padlock: a 64 x 48 body with a keyhole, a 12 px thick shackle above it */
++    const int bw = 64, bh = 48, cx = FB_WIDTH / 2 + dx, by = 108;
++    int bx = cx - bw / 2;
++    const int sw = 44, st = 9, sh = 34;   /* shackle outer width, thickness, height above the body */
++    int sx = cx - sw / 2, sy = by - sh;
++    fb_fill_rect(sx, sy + 8, st, sh - 8 + 2, RGB_WHITE);            /* left side */
++    fb_fill_rect(sx + sw - st, sy + 8, st, sh - 8 + 2, RGB_WHITE);  /* right side */
++    fb_fill_rect(sx + 6, sy, sw - 12, st, RGB_WHITE);               /* top */
++    fb_fill_rect(sx + 2, sy + 3, 6, 6, RGB_WHITE);                  /* rounded corners */
++    fb_fill_rect(sx + sw - 8, sy + 3, 6, 6, RGB_WHITE);
++    fb_fill_rect(bx + 2, by, bw - 4, bh, RGB_TEAL);
++    fb_fill_rect(bx, by + 2, bw, bh - 4, RGB_TEAL);
++    fb_fill_rect(cx - 5, by + 13, 10, 10, RGB_BG);                  /* keyhole */
++    fb_fill_rect(cx - 2, by + 22, 4, 12, RGB_BG);
++
++    const char *title = tr(STR_LOCKED);
++    int ty = by + bh + 18;
++    fb_draw_text_aa(cx - fb_text_width_aa(title, &g_font_title) / 2, ty, title, RGB_WHITE, &g_font_title);
++    if (g_active_activity_id[0] && strcmp(g_active_activity_id, "-1") != 0) {
++        for (int a = 0; a < g_activity_count; a++) {
++            if (strcmp(g_activities[a].id, g_active_activity_id) != 0) continue;
++            const char *name = g_activities[a].name;
++            fb_draw_text_aa(cx - fb_text_width_aa(name, &g_font_main) / 2, ty + 28, name, RGB_TEXT_MUTED, &g_font_main);
++            break;
++        }
++    }
++
++    /* the track: lit while a tap or a short swipe asks how to unlock */
++    bool lit = touch_lock_hint_lit();
++    uint16_t edge = lit ? RGB_TEAL : RGB_CARD_BORDER, fg = lit ? RGB_WHITE : RGB_TEXT_MUTED;
++    const int tw = FB_WIDTH - 24, th = 40, tyy = FB_HEIGHT - 62;
++    int tx = 12 + dx;
++    fb_fill_rect(tx + 2, tyy, tw - 4, th, RGB_CARD);
++    fb_fill_rect(tx, tyy + 2, tw, th - 4, RGB_CARD);
++    fb_draw_rect(tx, tyy, tw, th, edge);
++    const char *hint = tr(STR_NOTICE_SWIPE_UNLOCK);
++    int hw = fb_text_width_aa(hint, &g_font_main);
++    fb_draw_text_aa(tx + (tw - hw) / 2, tyy + 12, hint, fg, &g_font_main);
++    draw_chevron(tx + 10, tyy + th / 2, false, edge == RGB_CARD_BORDER ? RGB_TEXT_MUTED : RGB_TEAL);
++    draw_chevron(tx + tw - 10, tyy + th / 2, true, edge == RGB_CARD_BORDER ? RGB_TEXT_MUTED : RGB_TEAL);
++}
++
+ bool ui_charging_page_active(void) {
+     uint32_t until = g_charging_page_until_ms;
+     return until != 0 && (int32_t)(until - (uint32_t)get_monotonic_ms()) > 0;
+@@ -1216,6 +1279,9 @@ void render_frame(void) {
+         render_switching_view();
+     } else if (ui_charging_page_active()) {
+         render_charging_page(); /* full screen: nothing under it is drawn */
++    } else if (touch_lock_active()) {
++        render_header();
++        render_lock_screen(); /* the page under it is not drawn: nothing to press by accident */
+     } else if (remote_plugin_app_foreground()) {
+         remote_plugin_app_draw(); /* an app of a remote plugin owns the whole screen */
+     } else {
+@@ -1308,6 +1374,7 @@ static const char *screen_name(void) {
+     if (g_is_syncing_config) return "sync";
+     if (g_is_switching_activity) return "switching";
+     if (ui_charging_page_active()) return "charging";
++    if (touch_lock_active()) return "locked";
+     if (g_menu_open) return "menu";
+     if (ui_help_active()) return "help";
+     if (ui_sleep_active()) return "sleep";
+diff --git a/payload/source/remote/remote_ui.h b/payload/source/remote/remote_ui.h
+index 4ff7ad3b2..9911ed9fd 100644
+--- a/payload/source/remote/remote_ui.h
++++ b/payload/source/remote/remote_ui.h
+@@ -133,6 +133,7 @@ static inline bool footer_gesture_area(int x, int y) {
+ static inline int ui_content_bottom(void) {
+     return g_theme.footer_navigation ? STOCK_FOOTER_Y : FB_HEIGHT;
+ }
++void render_lock_screen(void);  /* Touch Lock */
+ void header_layout(header_layout_t *l);
+ /* The status bar clock: "21:05" on the 24-hour clock, "9:05" on the 12-hour one. No AM/PM, so it
+  * never needs more than the "00:00" slot header_layout keeps for it. */
+diff --git a/payload/source/remote/remote_ui_settings.c b/payload/source/remote/remote_ui_settings.c
+index 6a759eff9..28fc63ef3 100644
+--- a/payload/source/remote/remote_ui_settings.c
++++ b/payload/source/remote/remote_ui_settings.c
+@@ -56,7 +56,7 @@ int get_settings_sub_count(void) {
+         case SETTINGS_VIEW_DISPLAY:    return SETTINGS_DISPLAY_COUNT;
+         case SETTINGS_VIEW_THEME_SCHEDULE: return SETTINGS_THEME_COUNT;
+         case SETTINGS_VIEW_THEME_PICKER: return s_preview_count;
+-        case SETTINGS_VIEW_TOUCH:      return 5;
++        case SETTINGS_VIEW_TOUCH:      return 6;
+         case SETTINGS_VIEW_POWER:      return SETTINGS_POWER_COUNT;
+         case SETTINGS_VIEW_SYSTEM:     return SETTINGS_SYSTEM_COUNT;
+         case SETTINGS_VIEW_UPDATE:     return 2;
+@@ -681,10 +681,10 @@ static void render_settings_view(settings_subview_t page, int selected) {
+         }
+         case SETTINGS_VIEW_TOUCH: {
+             /* The navigation keys are set per activity in the Hub's remote map, not here */
+-            const char *labels[5] = { tr(STR_TOUCHSCREEN), tr(STR_CAP_BUTTONS), tr(STR_TOUCH_SENSITIVITY),
++            const char *labels[6] = { tr(STR_TOUCHSCREEN), tr(STR_CAP_BUTTONS), tr(STR_TOUCH_SENSITIVITY),
+                                       tr(STR_HAPTIC_FEEDBACK),
+-                                      tr(remote_keys_activities_devices() ? STR_DEVICES_KEY : STR_HOME_KEY) };
+-            char values[5][32];
++                                      tr(remote_keys_activities_devices() ? STR_DEVICES_KEY : STR_HOME_KEY), tr(STR_TOUCH_LOCK) };
++            char values[6][32];
+             snprintf(values[0], sizeof(values[0]), "%s", g_touch_enabled ? tr(STR_DETAIL_ON) : tr(STR_DETAIL_OFF));
+             snprintf(values[1], sizeof(values[1]), "%s", g_cap_buttons_enabled ? tr(STR_DETAIL_ON) : tr(STR_DETAIL_OFF));
+             const char *sens_names[] = { "", tr(STR_DETAIL_LOW), tr(STR_DETAIL_NORMAL), tr(STR_DETAIL_HIGH) };
+@@ -693,25 +693,29 @@ static void render_settings_view(settings_subview_t page, int selected) {
+             if (g_haptic_ms > 0) snprintf(values[3], sizeof(values[3]), "%d ms", g_haptic_ms);
+             else snprintf(values[3], sizeof(values[3]), "%s", tr(STR_DETAIL_FORMAT_OFF));
+             snprintf(values[4], sizeof(values[4]), "%s", tr(home_opens_activities() ? STR_ACTIVITIES : STR_DEVICES));
+-            uint16_t cols[5] = {
++            snprintf(values[5], sizeof(values[5]), "%s", g_touch_lock_enabled ? tr(STR_DETAIL_ON) : tr(STR_DETAIL_OFF));
++            uint16_t cols[6] = {
+                 g_touch_enabled ? RGB_GREEN : RGB_RED,
+                 g_cap_buttons_enabled ? RGB_GREEN : RGB_RED,
+                 RGB_TEAL,
+-                g_haptic_ms > 0 ? RGB_GREEN : RGB_RED, RGB_TEAL
++                g_haptic_ms > 0 ? RGB_GREEN : RGB_RED, RGB_TEAL,
++                g_touch_lock_enabled ? RGB_GREEN : RGB_RED
+             };
+-            /* The last row shows the key as printed: the Devices footer icon, or a house */
+-            const setting_icon_t icons[5] = {
++            /* The key row shows the key as printed: the Devices footer icon, or a house */
++            const setting_icon_t icons[6] = {
+                 { NULL, "gesture/hint" },
+                 { "settings/softkeys", "footer/devices" },
+                 { NULL, "gesture/gesturehand" },
+                 { "settings/vibration", "footer/gesture_cue" },
+                 remote_keys_activities_devices() ? (setting_icon_t){ NULL, "footer/devices" }
+                                                  : (setting_icon_t){ "controls/home", "footer/wiihome" },
++                { NULL, "gesture/gesturehand" },
+             };
+-            const setting_control_t controls[5] = {
+-                [0] = toggle(g_touch_enabled), [1] = toggle(g_cap_buttons_enabled)
++            const setting_control_t controls[6] = {
++                [0] = toggle(g_touch_enabled), [1] = toggle(g_cap_buttons_enabled),
++                [5] = toggle(g_touch_lock_enabled)
+             };
+-            render_settings_items(page, selected, tr(STR_CAT_TOUCH), 5, labels, values, cols, icons, controls);
++            render_settings_items(page, selected, tr(STR_CAT_TOUCH), 6, labels, values, cols, icons, controls);
+             break;
+         }
+         case SETTINGS_VIEW_POWER: {
+diff --git a/payload/source/remote/remote_ui_settings_actions.c b/payload/source/remote/remote_ui_settings_actions.c
+index 3c2e00f45..0c13ab51f 100644
+--- a/payload/source/remote/remote_ui_settings_actions.c
++++ b/payload/source/remote/remote_ui_settings_actions.c
+@@ -288,6 +288,11 @@ void execute_settings_action(int idx) {
+                 else g_home_key_activities = !g_home_key_activities;
+                 save_settings_conf();
+                 break;
++            case 5: /* locks from the next blank: the screen is in use while it is changed */
++                g_touch_lock_enabled = !g_touch_lock_enabled;
++                if (!g_touch_lock_enabled) touch_lock_unlock();
++                save_settings_conf();
++                break;
+             default: break;
+         }
+         return;
+diff --git a/tests/suite.d/60-remote.sh b/tests/suite.d/60-remote.sh
+index 59c927a13..61e350264 100644
+--- a/tests/suite.d/60-remote.sh
++++ b/tests/suite.d/60-remote.sh
+@@ -81,6 +81,13 @@ HAPTIC_DIR="$(mktemp -d /tmp/hng_haptic.XXXXXX)"
+ HARMONY_MOCK_DIR="$HAPTIC_DIR" LD_PRELOAD="$BUILD_DIR/libmock_hardware.so" "$BUILD_DIR/test_remote_haptic"
+ rm -rf "$HAPTIC_DIR"
+ 
++# Touch Lock: a blank locks; taps, swipes and the capacitive keys do nothing until a swipe up or a hard key
++build_test -Wall -O2 -I"$REPO_ROOT/payload/source" -I"$REPO_ROOT/payload/source/remote" -o "$BUILD_DIR/test_remote_touch_lock" \
++    "$SCRIPT_DIR/test_remote_touch_lock.c" "${REMOTE_TEST_SRCS[@]}" -lpthread -lm
++TOUCH_LOCK_DIR="$(mktemp -d /tmp/hng_touch_lock.XXXXXX)"
++HARMONY_MOCK_DIR="$TOUCH_LOCK_DIR" LD_PRELOAD="$BUILD_DIR/libmock_hardware.so" "$BUILD_DIR/test_remote_touch_lock"
++rm -rf "$TOUCH_LOCK_DIR"
++
+ # Settings pages: texts fit beside values and badges in every language, taps hit the drawn rows,
+ # leaving the Suspend page returns to its own Power item, no navigation key switch, the Select key prompt fits,
+ # the Restart remote page follows the power source
+diff --git a/tests/test_remote_haptic.c b/tests/test_remote_haptic.c
+index 504d120ac..6e9aa48d6 100644
+--- a/tests/test_remote_haptic.c
++++ b/tests/test_remote_haptic.c
+@@ -110,7 +110,7 @@ int main(void) {
+     g_haptic_ms = 0;
+     g_current_view = VIEW_SETTINGS;
+     g_settings_subview = SETTINGS_VIEW_TOUCH;
+-    CHECK(get_settings_sub_count() == 5, "the TOUCH page has 5 rows (Vibration at index 3)");
++    CHECK(get_settings_sub_count() == 6, "the TOUCH page has 6 rows (Vibration at index 3)");
+     remove(s_log);
+     const int steps[4] = { 20, 40, 80, 0 };
+     bool steps_ok = true;
+diff --git a/tests/test_remote_settings_screens.c b/tests/test_remote_settings_screens.c
+index 6eb0e900c..5a5aaff82 100644
+--- a/tests/test_remote_settings_screens.c
++++ b/tests/test_remote_settings_screens.c
+@@ -422,7 +422,7 @@ int main(void) {
+     }
+     g_current_view = VIEW_SETTINGS;
+     g_settings_subview = SETTINGS_VIEW_TOUCH;
+-    bool rows_ok = get_settings_sub_count() == 5;
++    bool rows_ok = get_settings_sub_count() == 6;
+     if (keys_fit && rows_ok) {
+         printf("[+] Navigation keys: no switch on the TOUCH page, the Select key prompt fits in every language\n");
+     } else {
+diff --git a/tests/test_remote_touch_lock.c b/tests/test_remote_touch_lock.c
+new file mode 100644
+index 000000000..7c5972659
+--- /dev/null
++++ b/tests/test_remote_touch_lock.c
+@@ -0,0 +1,167 @@
++/*
++ * test_remote_touch_lock.c - Touch Lock (Settings, TOUCH), the stock firmware's screen lock.
++ *
++ *  1. Off (the default): a blank does not lock; a tap acts as before.
++ *  2. On: a blank locks. While locked a tap opens nothing and shows how to unlock, a sideways or
++ *     short swipe does nothing either, and the capacitive keys (on the key device and on the
++ *     touch strip below the display) open nothing. A swipe left or right of 70 px or more
++ *     unlocks; a swipe up does not. The next tap acts. A locked finger drags the lock screen.
++ *  3. A hard key unlocks (touch_lock_unlock, called by the main loop on a press). A touch that
++ *     began locked is still the lock's when a key unlocked during it: its lift is no tap.
++ *  4. The status bar has no page title or dots while locked; a touch stays the lock's to its lift.
++ *  5. The setting's row is the sixth on the TOUCH page; turning it off unlocks at once; it is
++ *     saved as touch_lock=<0|1> and read back.
++ *  6. With the touchscreen off the lock never holds.
++ */
++#define _GNU_SOURCE
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <stdint.h>
++
++#include "remote/remote_state.h"
++#include "remote/remote_config.h"
++#include "remote/remote_input.h"
++#include "remote/remote_power.h"
++#include "remote/remote_ui.h"
++#include "remote/remote_i18n.h"
++
++static int s_fail;
++
++#define CHECK(cond, msg) do { if (!(cond)) { printf("[-] %s\n", msg); s_fail = 1; } else printf("[+] %s\n", msg); } while (0)
++
++static void touch(int x0, int y0, int x, int y) {
++    g_touch_down_x = x0;
++    g_touch_down_y = y0;
++    handle_screen_touch_tap(x, y);
++}
++
++/* A tap on the second Settings category (an ordinary screen tap that changes a view) */
++static void settings_categories(void) {
++    g_current_view = VIEW_SETTINGS;
++    g_settings_subview = SETTINGS_VIEW_CATEGORIES;
++    show_notice(NULL, 0);
++}
++
++static void blank_and_wake(void) {
++    fb_set_blank(true);
++    fb_set_blank(false);
++}
++
++int main(void) {
++    const char *md = getenv("HARMONY_MOCK_DIR");
++    if (!md) { printf("[-] HARMONY_MOCK_DIR not set\n"); return 1; }
++
++    g_fb_size = FB_SIZE;
++    g_fb_mem = (uint16_t *)calloc(1, FB_SIZE);
++    if (!g_fb_mem) return 1;
++    g_screen_on = true;
++    g_touch_enabled = true;
++    g_cap_buttons_enabled = true;
++    g_rf_fd = -1;
++    const int cat_y = UI_CONTENT_Y + 20;
++
++    /* 1 */
++    CHECK(!g_touch_lock_enabled, "Touch Lock is off by default");
++    blank_and_wake();
++    CHECK(!touch_lock_active(), "off: a blank does not lock");
++    settings_categories();
++    touch(120, cat_y, 120, cat_y);
++    CHECK(g_settings_subview != SETTINGS_VIEW_CATEGORIES, "off: a tap acts");
++
++    /* 2 */
++    g_touch_lock_enabled = true;
++    CHECK(!touch_lock_active(), "on: turning it on does not lock the screen in use");
++    blank_and_wake();
++    CHECK(touch_lock_active(), "on: a blank locks");
++    settings_categories();
++    touch(120, cat_y, 120, cat_y);
++    CHECK(g_settings_subview == SETTINGS_VIEW_CATEGORIES, "locked: a tap opens nothing");
++    CHECK(touch_lock_hint_lit(), "locked: a tap lights the 'Swipe to unlock' hint");
++    CHECK(touch_lock_active(), "locked: a tap does not unlock");
++    settings_categories();
++    touch(120, 250, 120, 100);
++    CHECK(touch_lock_active() && g_current_view == VIEW_SETTINGS, "locked: a swipe up does nothing");
++    touch(120, 150, 160, 150);
++    CHECK(touch_lock_active(), "locked: a short swipe right (40 px) does not unlock");
++    touch(60, 250, 140, 200);
++    CHECK(touch_lock_active(), "locked: a slanted swipe (80 across, 50 up) does not unlock");
++    CHECK(touch_lock_touch_down(), "locked: a touch going down is the lock's");
++    touch_lock_touch_move(g_touch_down_x + 45, g_touch_down_y);
++    CHECK(touch_lock_drag_dx() == 45, "locked: the lock screen follows the finger sideways");
++    touch(g_touch_down_x, g_touch_down_y, g_touch_down_x + 45, g_touch_down_y);
++    CHECK(touch_lock_active() && touch_lock_drag_dx() == 0, "locked: a short drag springs back");
++    settings_categories();
++    handle_navigation_key(102, 1);
++    handle_navigation_key(102, 0);
++    CHECK(g_current_view == VIEW_SETTINGS, "locked: the Devices key opens nothing");
++    handle_navigation_key(364, 1);
++    handle_navigation_key(364, 0);
++    CHECK(g_current_view == VIEW_SETTINGS, "locked: the Activities key opens nothing");
++    touch(60, FB_HEIGHT + 10, 60, FB_HEIGHT + 10);
++    CHECK(g_current_view == VIEW_SETTINGS, "locked: the touch strip below the display opens nothing");
++    touch(200, 150, 110, 160);
++    CHECK(!touch_lock_active(), "locked: a swipe left of 90 px unlocks");
++    CHECK(!touch_lock_hint_lit(), "unlock: the hint goes");
++    blank_and_wake();
++    touch(30, 200, 130, 190);
++    CHECK(!touch_lock_active(), "locked: a swipe right of 100 px unlocks");
++    settings_categories();
++    touch(120, cat_y, 120, cat_y);
++    CHECK(g_settings_subview != SETTINGS_VIEW_CATEGORIES, "unlocked: the next tap acts");
++
++    /* 3 */
++    blank_and_wake();
++    CHECK(touch_lock_active(), "the next blank locks again");
++    CHECK(touch_lock_unlock(), "a hard key unlocks (it was locked)");
++    CHECK(!touch_lock_active() && !touch_lock_unlock(), "unlocked: a second key changes nothing");
++    blank_and_wake();
++    CHECK(touch_lock_touch_down(), "locked: a touch going down is the lock's");
++    touch_lock_unlock();   /* a hard key while the finger is down */
++    settings_categories();
++    touch(120, cat_y, 120, cat_y);
++    CHECK(g_settings_subview == SETTINGS_VIEW_CATEGORIES, "a touch that began locked is no tap when a key unlocked during it");
++    settings_categories();
++    CHECK(!touch_lock_touch_down(), "unlocked: the next touch going down is not the lock's");
++    touch(120, cat_y, 120, cat_y);
++    CHECK(g_settings_subview != SETTINGS_VIEW_CATEGORIES, "and its lift is a tap");
++
++    /* 4 */
++    int cur = 0;
++    CHECK(activity_pages(&cur) > 0 && ui_page_title(), "unlocked: the status bar has its title and page dots");
++    blank_and_wake();
++    CHECK(activity_pages(&cur) == 0 && !ui_page_title(), "locked: neither, the lock screen covers the pages");
++    CHECK(touch_lock_touch_down() && touch_lock_owns_touch(), "locked: the touch is the lock's");
++    touch_lock_unlock();
++    CHECK(touch_lock_owns_touch(), "and stays so when a key unlocks during it");
++    touch(120, 150, 120, 150);
++    CHECK(!touch_lock_owns_touch(), "until it lifts");
++
++    /* 5 */
++    g_current_view = VIEW_SETTINGS;
++    g_settings_subview = SETTINGS_VIEW_TOUCH;
++    CHECK(get_settings_sub_count() == 6, "the TOUCH page has 6 rows (Touch Lock last)");
++    blank_and_wake();
++    execute_settings_action(5);
++    CHECK(!g_touch_lock_enabled && !touch_lock_active(), "its row turns it off and unlocks at once");
++    execute_settings_action(5);
++    CHECK(g_touch_lock_enabled && !touch_lock_active(), "its row turns it on, unlocked until the next blank");
++    save_settings_conf();
++    g_touch_lock_enabled = false;
++    load_settings_conf();
++    CHECK(g_touch_lock_enabled, "saved as touch_lock=1 and read back");
++    execute_settings_action(5);
++    load_settings_conf();
++    CHECK(!g_touch_lock_enabled, "saved as touch_lock=0 and read back");
++
++    /* 6 */
++    g_touch_lock_enabled = true;
++    g_touch_enabled = false;
++    blank_and_wake();
++    CHECK(!touch_lock_active(), "touchscreen off: the lock never holds");
++    g_touch_enabled = true;
++    CHECK(!touch_lock_active(), "touchscreen back on: unlocked until the next blank");
++
++    printf(s_fail ? "[-] test_remote_touch_lock FAILED\n" : "[+] test_remote_touch_lock passed\n");
++    return s_fail;
++}
+diff --git a/tools/remote_render/host_platform.c b/tools/remote_render/host_platform.c
+index 060cf7b97..670dd3a6a 100644
+--- a/tools/remote_render/host_platform.c
++++ b/tools/remote_render/host_platform.c
+@@ -31,6 +31,14 @@ bool remote_held_key_info(uint16_t *code_out, uint64_t *held_ms_out, unsigned *t
+     return false;
+ }
+ 
++/* Touch Lock (remote_input.c): the renderer draws the padlock from the state it was given */
++bool touch_lock_active(void) { return g_touch_locked && g_touch_lock_enabled && g_touch_enabled; }
++bool touch_lock_unlock(void) { bool was = g_touch_locked; g_touch_locked = false; return was; }
++int g_host_lock_drag_dx;     /* --view locked: --scroll drags it */
++bool g_host_lock_hint;       /* --view locked-hint */
++int touch_lock_drag_dx(void) { return touch_lock_active() ? g_host_lock_drag_dx : 0; }
++bool touch_lock_hint_lit(void) { return touch_lock_active() && g_host_lock_hint; }
++
+ int build_combined_activity_sequence(const char *from_id, const char *to_id, rf_act_step_t *out_steps,
+                                      int max_steps, uint32_t *out_total_ms) {
+     (void)from_id; (void)to_id; (void)out_steps; (void)max_steps;
+diff --git a/tools/remote_render/remote_render.c b/tools/remote_render/remote_render.c
+index 97e06cc98..2a9b73da2 100644
+--- a/tools/remote_render/remote_render.c
++++ b/tools/remote_render/remote_render.c
+@@ -38,7 +38,7 @@ static void usage(void) {
+         "  --skin ID         remote skin id (0x64 Ultimate, 0x70 950): keys named as printed; default Elite\n"
+         "  --settings-page N settings subpage 0..11 (10 schedule, 11 colour)\n"
+         "  --root DIR        directory laid out like the remote's filesystem\n"
+-        "  --view NAME       activities|menu|hint|link|charging|commands|devices|device|settings|pairing|unpair|not-paired|switching|switching-step|switching-failed|switching-ask|power-off|ota|sync|numpad|favorites|gestures|\n                    help-loading|help-list|help-list-sent|help-list-silent|help-no-list|help-wait|help-question|help-done|sleep|sleep-on|\n                    ha-groups|ha-areas|ha-group|ha-device|ha-slider|ha-options (render; help and sleep views need --active)\n"
++        "  --view NAME       activities|menu|hint|link|charging|locked|locked-hint|commands|devices|device|settings|pairing|unpair|not-paired|switching|switching-step|switching-failed|switching-ask|power-off|ota|sync|numpad|favorites|gestures|\n                    help-loading|help-list|help-list-sent|help-list-silent|help-no-list|help-wait|help-question|help-done|sleep|sleep-on|\n                    ha-groups|ha-areas|ha-group|ha-device|ha-slider|ha-options (render; help and sleep views need --active)\n"
+         "  --select N        selected list row (render)\n"
+         "  --active ID       running activity ID\n"
+         "  --theme NAME      theme in /data/themes under the root (default classic)\n"
+diff --git a/tools/remote_render/render_state.c b/tools/remote_render/render_state.c
+index bbca067a0..cea2528cf 100644
+--- a/tools/remote_render/render_state.c
++++ b/tools/remote_render/render_state.c
+@@ -94,6 +94,8 @@ static void render_step(uint8_t state, uint8_t why, uint8_t step, const char *co
+     memcpy(&f.payload[13], command, strlen(command));
+     ui_steps_on_frame(&f);
+ }
++extern int g_host_lock_drag_dx;
++extern bool g_host_lock_hint;
+ 
+ static void set_view(const render_options_t *o) {
+     const char *v = o->view ? o->view : "activities";
+@@ -105,9 +107,19 @@ static void set_view(const render_options_t *o) {
+     g_key_hint_pending = false;
+     g_link_panel_open = false;
+     g_charging_page_until_ms = 0;
++    g_touch_locked = false;
++    g_host_lock_hint = false;
++    g_host_lock_drag_dx = 0;
+     ui_help_close();
+     ui_sleep_close();
+-    if (strcmp(v, "charging") == 0) {
++    if (strcmp(v, "locked") == 0 || strcmp(v, "locked-hint") == 0) {
++        /* Touch Lock's lock screen; --scroll drags it sideways */
++        g_current_view = VIEW_ACTIVITIES;
++        g_touch_lock_enabled = true;
++        g_touch_locked = true;
++        g_host_lock_hint = (strcmp(v, "locked-hint") == 0);
++        g_host_lock_drag_dx = o->scroll;
++    } else if (strcmp(v, "charging") == 0) {
+         g_current_view = VIEW_ACTIVITIES;
+         g_charging_page_until_ms = (uint32_t)(get_monotonic_ms() + 60000) | 1;
+     } else if (strcmp(v, "menu") == 0 || strcmp(v, "hint") == 0 || strcmp(v, "link") == 0) {
+-- 
+2.43.0
+
