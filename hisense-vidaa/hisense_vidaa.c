@@ -6,7 +6,7 @@
  * token (about 30 days); the plugin keeps them in HARMONY_PLUGIN_DATA and refreshes them.
  *
  * Remote keys are "sendkey" publishes; inputs, apps, volume and the power state are their own
- * topics. Power state comes from gettvinfo (fake_sleep_state), so PowerOn and PowerOff are
+ * topics. Power state comes from gettvinfo (fake_sleep_state), and PowerOn and PowerOff are
  * discrete although the TV's power key toggles. Wake-on-LAN for PowerOn while the TV is off the
  * network. One poll() loop, no threads.
  *
@@ -66,6 +66,11 @@ static void vlog(const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
+    char when[16] = "";
+    time_t now = time(NULL);
+    struct tm tm;
+    if (localtime_r(&now, &tm)) strftime(when, sizeof(when), "%H:%M:%S ", &tm);
+    fputs(when, stdout);
     fputs(line, stdout);
     size_t n = strlen(line);
     while (n && line[n - 1] == '\n') line[--n] = '\0';
@@ -843,14 +848,14 @@ static int refresh_tokens(const session_t *ss) {
     return pump(REPLY_MS, &s_ev.token) ? 0 : -1;
 }
 
-/* A session to host that takes commands. 0 when ready; -1 when the TV is off the network,
- * refuses the Hub or was never paired. */
+/* A session to host that takes commands. 0 when ready; -1 when the TV is off the network, -2 when
+ * it refuses the Hub's login or was never paired (it may well be on). */
 static int tv_connect(const char *host) {
     if (s_tv.up && strcmp(s_tv.host, host) == 0) return 0;
     session_t ss;
     if (session_load(host, &ss) != 0) {
         vlog("[-] " ID ": %s is not paired yet: press Pair with TV in the device settings\n", host);
-        return -1;
+        return -2;
     }
     long long now = (long long)time(NULL);
     int access_ok = !ss.access_until || now < ss.access_until - 3600;
@@ -870,7 +875,7 @@ static int tv_connect(const char *host) {
             vlog("[-] " ID ": %s does not answer (off, or network standby is off)\n", host);
         }
         memset(&ss, 0, sizeof(ss));
-        return -1;
+        return rc > 0 ? -2 : -1;
     }
     vlog("[+] " ID ": connected to %s\n", host);
     if (with_refresh || (ss.access_until && now > ss.access_until - REFRESH_MARGIN_S)) {
@@ -1142,36 +1147,95 @@ static int app_payload(const char *want, char *out, size_t out_sz) {
     return -1;
 }
 
+/* PowerOn and PowerOff send KEY_POWERON and KEY_POWEROFF, which do not toggle. They are in no
+ * published key list, so a TV may not know them, and a key is a QoS 0 publish the TV does not
+ * confirm. So the TV is asked for its state POWER_CHECK_MS later: in the wrong state it gets the key
+ * once more, then the power key (a toggle, so only to a TV that says it is in the wrong state). That
+ * also covers an amplifier or a player that switched the TV over HDMI-CEC in the meantime. */
+#ifndef POWER_CHECK_MS
+#define POWER_CHECK_MS 3000
+#endif
+static struct {
+    int active, on, step;      /* step: 0 the key was sent, 1 sent again, 2 the power key was sent */
+    uint64_t at;
+    char host[64], mac[32];
+} s_power;
+static char s_toggle_host[64]; /* the TV that only the power key moved: it gets that one at once */
+
+static void power_wol(const char *host, const char *mac) {
+    if (wol_wake(s_data, host, mac, "", 0) != 0) {
+        vlog("[-] " ID ": the MAC of %s is not known: set the MAC Address, or turn the TV on once while the plugin "
+               "runs\n", host);
+    } else {
+        vlog("[*] " ID ": Wake-on-LAN sent to %s\n", host);
+    }
+}
+
+static void power_send(int step) {
+    const char *k = step == 2 ? "KEY_POWER" : s_power.on ? "KEY_POWERON" : "KEY_POWEROFF";
+    vlog("[*] " ID ": Power%s: %s to %s\n", s_power.on ? "On" : "Off", k, s_power.host);
+    if (send_key(s_power.host, k) != 0) vlog("[-] " ID ": %s not sent to %s\n", k, s_power.host);
+    s_power.step = step;
+    s_power.at = plg_mono_ms() + POWER_CHECK_MS;
+    s_power.active = 1;
+}
+
 static void power(const char *host, const char *cmd, const char *mac) {
     int on = plg_streq(cmd, "PowerOn");
     if (plg_streq(cmd, "WakeOnLan")) {
-        if (wol_wake(s_data, host, mac, "", 0) != 0) vlog("[-] " ID ": the MAC of %s is not known\n", host);
-        else vlog("[*] " ID ": Wake-on-LAN sent to %s\n", host);
+        power_wol(host, mac);
         return;
     }
-    if (tv_connect(host) != 0) {
-        if (!on) return; /* off the network: already off */
-        if (wol_wake(s_data, host, mac, "", 0) != 0) {
-            vlog("[-] " ID ": %s is off the network and its MAC is not known: set the MAC Address, or turn the TV "
-                   "on once while the plugin runs\n", host);
-        } else {
-            vlog("[*] " ID ": %s is off the network: Wake-on-LAN sent\n", host);
-        }
+    s_power.active = 0;
+    int rc = tv_connect(host);
+    if (rc != 0) {
+        if (rc == -2) vlog("[-] " ID ": %s: the TV does not accept the Hub: press Pair with TV in the device settings\n", cmd);
+        if (on) power_wol(host, mac); /* else off the network: already off */
         return;
     }
+    s_power.on = on;
+    snprintf(s_power.host, sizeof(s_power.host), "%s", host);
+    snprintf(s_power.mac, sizeof(s_power.mac), "%s", mac);
     int state = power_state();
-    if (state < 0) {
-        /* no answer: the power key toggles, so it is not sent blind */
-        vlog("[-] " ID ": %s did not report its power state: %s\n", host, on ? "sending Wake-on-LAN" : "nothing sent");
-        if (on && wol_wake(s_data, host, mac, "", 0) == 0) vlog("[*] " ID ": Wake-on-LAN sent to %s\n", host);
-        return;
-    }
     if (state == on) {
+        /* nothing to send; an "on" is looked at again, HDMI-CEC may be switching the TV off right now */
         vlog("[*] " ID ": %s is already %s\n", host, on ? "on" : "in standby");
+        s_power.step = 0;
+        s_power.at = plg_mono_ms() + POWER_CHECK_MS;
+        s_power.active = on;
         return;
     }
-    vlog("[*] " ID ": %s is %s: power key\n", host, state ? "on" : "in standby");
-    tv_publish("remote_service", "sendkey", "KEY_POWER");
+    /* no answer: only a key that does not toggle can go out blind */
+    power_send(state >= 0 && strcmp(s_toggle_host, host) == 0 ? 2 : 0);
+}
+
+/* The look at the TV after PowerOn or PowerOff, from the main loop */
+static void power_check(void) {
+    if (!s_power.active || plg_mono_ms() < s_power.at) return;
+    const char *host = s_power.host;
+    int state = -1;
+    for (int i = 0; i < 2 && state < 0; i++) {
+        if (tv_connect(host) != 0) break;
+        state = power_state();
+        if (state < 0) tv_close(); /* a dead session: once more on a new one */
+    }
+    s_power.active = 0;
+    if (state == s_power.on || (state < 0 && !s_power.on)) {
+        vlog("[+] " ID ": %s is %s\n", host, s_power.on ? "on" : "off");
+        if (s_power.step == 2) snprintf(s_toggle_host, sizeof(s_toggle_host), "%s", host);
+        return;
+    }
+    if (state < 0) {
+        power_wol(host, s_power.mac);
+        return;
+    }
+    if (s_power.step >= 2) {
+        vlog("[-] " ID ": %s is still %s\n", host, state ? "on" : "in standby");
+        s_toggle_host[0] = '\0';
+        return;
+    }
+    vlog("[*] " ID ": %s is still %s: trying again\n", host, state ? "on" : "in standby");
+    power_send(s_power.step + 1);
 }
 
 /* Each object {..} of a JSON array, flat (no nested object), into obj; NULL after the last.
@@ -1360,6 +1424,7 @@ static void handle(const char *buf) {
     if (!k && plg_prefix(cmd, "KEY_")) k = cmd;
     if (k) {
         if (m.is_release || (m.is_repeat && !repeats(k))) return;
+        if (plg_prefix(k, "KEY_POWER")) s_power.active = 0; /* the user switches the TV: no check undoes it */
         if (send_key(m.host, k) == 0) return;
         if (strcmp(k, "KEY_POWER") == 0 && !m.is_repeat) {
             /* off the network: the power key can only mean on */
@@ -1465,10 +1530,11 @@ int main(int argc, char **argv) {
     uint64_t next_refresh = plg_mono_ms() + 60000;
     while (plg_running) {
         struct pollfd pfd[2] = { { .fd = fd, .events = POLLIN }, { .fd = s_tls.fd, .events = POLLIN } };
-        int pr = tls_pending(&s_tls) ? 1 : poll(pfd, 2, 1000);
+        int pr = tls_pending(&s_tls) ? 1 : poll(pfd, 2, s_power.active ? 200 : 1000);
         if (pr < 0 && errno != EINTR) break;
         if (s_tls.fd >= 0 && (tls_pending(&s_tls) || (pfd[1].revents & (POLLIN | POLLHUP | POLLERR)))) pump(0, NULL);
         if (pr > 0 && (pfd[0].revents & POLLIN) && plg_recv(fd, buf, sizeof(buf), 0) > 0) handle(buf);
+        power_check();
         keepalive();
         if (plg_mono_ms() > next_refresh) {
             next_refresh = plg_mono_ms() + REFRESH_CHECK_MS;

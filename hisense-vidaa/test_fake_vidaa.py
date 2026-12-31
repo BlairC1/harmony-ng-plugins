@@ -26,6 +26,8 @@ def modern_password(ts):
 
 class TV:
     on = True
+    discrete = True      # knows KEY_POWERON and KEY_POWEROFF
+    lose_keys = 0        # so many power keys get lost
     tokens = {'access': None, 'refresh': None}
     issued = 0
     logins = []          # (client, user, kind) of accepted CONNECTs
@@ -203,8 +205,13 @@ def serve(raw):
                     publish(s, mob + 'ui_service/data/applist', TV.apps)
                 elif action == 'sourcelist':
                     publish(s, mob + 'ui_service/data/sourcelist', TV.sources)
-                elif action == 'sendkey' and payload == 'KEY_POWER':
-                    TV.on = not TV.on
+                elif action == 'sendkey' and payload.startswith('KEY_POWER'):
+                    if TV.lose_keys > 0:
+                        TV.lose_keys -= 1
+                    elif payload == 'KEY_POWER':
+                        TV.on = not TV.on
+                    elif TV.discrete:
+                        TV.on = payload == 'KEY_POWERON'
     except (EOFError, OSError, ssl.SSLError):
         pass
 
@@ -367,12 +374,56 @@ def main():
         p.send('PowerOn', config=cfg)
         nothing('PowerOn while on: no power key', 'sendkey')
         p.send('PowerOff', config=cfg)
-        expect('PowerOff while on: power key', 'sendkey', 'KEY_POWER')
+        expect('PowerOff while on: the key that does not toggle', 'sendkey', 'KEY_POWEROFF')
         check('TV now in standby', wait_for(lambda: not TV.on))
+        nothing('...and no second key once the TV is off', 'sendkey', timeout=2.0)
         p.send('PowerOff', config=cfg)
         nothing('PowerOff in standby: no power key', 'sendkey')
         p.send('PowerOn', config=cfg)
-        expect('PowerOn in standby: power key', 'sendkey', 'KEY_POWER')
+        expect('PowerOn in standby: the key that does not toggle', 'sendkey', 'KEY_POWERON')
+        check('TV now on', wait_for(lambda: TV.on))
+        nothing('...and no second key once the TV is on', 'sendkey', timeout=2.0)
+
+        TV.lose_keys = 1
+        p.send('PowerOff', config=cfg)
+        expect('a lost PowerOff...', 'sendkey', 'KEY_POWEROFF')
+        expect('...is sent again', 'sendkey', 'KEY_POWEROFF')
+        check('TV off after the second key', wait_for(lambda: not TV.on))
+        nothing('...with no toggle after it', 'sendkey', timeout=2.0)
+
+        p.send('PowerOn', config=cfg)
+        expect('PowerOn', 'sendkey', 'KEY_POWERON')
+        wait_for(lambda: TV.on)
+        TV.on = False  # HDMI-CEC switches it off right after
+        expect('switched off again over HDMI-CEC: PowerOn once more', 'sendkey', 'KEY_POWERON')
+        check('TV on in the end', wait_for(lambda: TV.on))
+        nothing('...and left alone', 'sendkey', timeout=2.0)
+
+        p.send('PowerOff', config=cfg)
+        expect('PowerOff', 'sendkey', 'KEY_POWEROFF')
+        wait_for(lambda: not TV.on)
+        p.send('PowerToggle', config=cfg)
+        expect('the user switches the TV on right after', 'sendkey', 'KEY_POWER')
+        check('TV on', wait_for(lambda: TV.on))
+        nothing('...and the check of the PowerOff leaves it on', 'sendkey', timeout=2.0)
+
+        TV.discrete = False
+        p.send('PowerOff', config=cfg)
+        expect('a TV without KEY_POWEROFF...', 'sendkey', 'KEY_POWEROFF')
+        expect('...gets it twice', 'sendkey', 'KEY_POWEROFF')
+        expect('...then the power key', 'sendkey', 'KEY_POWER')
+        check('TV off', wait_for(lambda: not TV.on))
+        nothing('...once', 'sendkey', timeout=2.0)
+        p.send('PowerOn', config=cfg)
+        expect('from then on the power key at once', 'sendkey', 'KEY_POWER')
+        check('TV on', wait_for(lambda: TV.on))
+        nothing('...once', 'sendkey', timeout=2.0)
+
+        TV.discrete, TV.lose_keys = True, 9
+        p.send('PowerOff', config=cfg)
+        check('a TV that stays on is reported', wait_for(lambda: p.logged('is still on\n'), 8))
+        TV.lose_keys = 0
+        nothing('...and not tried for ever', 'sendkey', timeout=0.1) if TV.published.empty() else drain()
 
         print('[*] power key while the TV is off the network: Wake-on-LAN')
         off = {'host': '127.0.0.2', 'mac': 'aa:bb:cc:dd:ee:ff'}

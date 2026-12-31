@@ -54,7 +54,7 @@ one, then the two older ones. The oldest firmware, which has no dynamic login at
 The TV takes about a second to blank the screen after `KEY_AUDIO`, and drops a key sent in that time: the
 screen then stays off when that key was meant to bring it back. So any key after `KEY_AUDIO` waits until
 1.5 s have passed.
-| `PowerOn` / `PowerOff` | the power key only when the TV reports the other state (`gettvinfo`); `PowerOn` sends Wake-on-LAN when the TV is off the network or does not answer |
+| `PowerOn` / `PowerOff` | `KEY_POWERON` / `KEY_POWEROFF` when the TV reports the other state (`gettvinfo`). Neither key toggles. 3 s later the TV is asked again: in the wrong state it gets the key once more, then the power key (for a TV that does not know the two). `PowerOn` sends Wake-on-LAN when the TV is off the network or does not answer |
 | `PowerToggle` | the power key; Wake-on-LAN when the TV is off the network |
 | `HDMI 1`-`HDMI 4`, `TV`, `AV` | switch input |
 | `Input:<source id>` | any source id: the string ids current firmware lists (`HDMI3`, `AVS`), or the numbers older firmware takes (`3`-`6` for HDMI 1-4) |
