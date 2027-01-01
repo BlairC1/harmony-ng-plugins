@@ -3,7 +3,7 @@
 (VIDAA_PORT) that wants the client certificate, checks the time-based login, shows a 4-digit
 code, issues and refreshes tokens, and answers gettvinfo, applist and the commands.
 Usage: test_fake_vidaa.py <bin> <work>"""
-import hashlib, http.server, json, os, queue, socket, ssl, subprocess, sys, threading, time
+import hashlib, http.server, json, os, queue, socket, ssl, subprocess, sys, tempfile, threading, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scripts'))
 from fake_ws import Plugin, check, failures, make_cert, wait_for  # noqa: E402
 
@@ -270,7 +270,28 @@ def main():
     hub = http.server.ThreadingHTTPServer((HOST, 18089), HubHandler)
     threading.Thread(target=hub.serve_forever, daemon=True).start()
 
-    p = Plugin(BIN, WORK, 'hisense-vidaa')
+    hub_path = os.path.join(tempfile.mkdtemp(prefix='hub'), 'hub.sock')
+    hub_sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    hub_sock.bind(hub_path)
+
+    def hub_got(pred, timeout=4.0):
+        """The next datagram to the Hub that fits, None when there is none in time"""
+        end = time.time() + timeout
+        while time.time() < end:
+            hub_sock.settimeout(max(0.01, end - time.time()))
+            try:
+                d = json.loads(hub_sock.recv(8192))
+            except socket.timeout:
+                break
+            if pred(d):
+                return d
+        return None
+
+    def state_is(wait=6, **want):
+        return hub_got(lambda d: 'states' in d and [s for s in d['states'] if s['device'] == '12' and
+                                                  all(s[k] == v for k, v in want.items())], wait) is not None
+
+    p = Plugin(BIN, WORK, 'hisense-vidaa', {'HARMONY_HUB_SOCKET': hub_path})
     cfg = {'host': HOST}
     try:
         print('[*] before pairing')
@@ -498,6 +519,63 @@ def main():
         p.send('Menu', config=cfg)
         expect('the new access token works', 'sendkey', 'KEY_MENU')
         check('...as an access login', TV.logins[-1][2] == 'access')
+
+        print('[*] replies and device state: a lost pairing reaches the Hub')
+        p.send('Home', config=cfg, id='r1')
+        d = hub_got(lambda d: d.get('id') == 'r1')
+        check('a command the TV took: ok', d and d['ok'] is True)
+        check('no state without stateSource plugin', hub_got(lambda d: 'states' in d, 1.5) is None)
+        dev['stateSource'] = 'plugin'
+        dev['config']['host'] = HOST
+        devs = os.path.join(WORK, 'devices.json')
+        with open(devs, 'w') as f:
+            f.write(json.dumps({'devices': [other, dev]}, indent='\t', separators=(',', ':\t')))
+        TV.on = True
+        check('TV on', state_is(available=True, power='on'))
+        TV.on = False
+        check('TV in standby: off, still available', state_is(available=True, power='off'))
+        good = TV.tokens
+        TV.tokens = {'access': 'other', 'refresh': 'other'}
+        for c in list(TV.conns):
+            try:
+                c.shutdown(socket.SHUT_RDWR)
+                c.close()
+            except OSError:
+                pass
+        check('the TV refuses the login: not available, no command needed', state_is(available=False, power='unknown'))
+        check('...logged', p.logged('PAIRING LOST: ' + HOST))
+        for n, c in enumerate(('PowerOn', 'PowerOff', 'HDMI 2', 'Home')):
+            p.send(c, config=cfg, id='bad%d' % n)
+            d = hub_got(lambda d: d.get('id') == 'bad%d' % n)
+            check('%s: refused, with the reason' % c, d and d['ok'] is False and 'pairing lost' in d['reason'])
+        p.log.flush()
+        check('...logged once only', open(p.log_path).read().count('PAIRING LOST') == 1)
+        check('still reported', state_is(20, available=False))
+        p.clear_status()
+        p.send('pair', action='start_pair', host=HOST)
+        st = p.status()
+        time.sleep(2.5)  # polls are due meanwhile: they leave the pairing alone
+        p.clear_status()
+        p.send('pair', action='finish_pair', pin=str(CODE))
+        st = p.status(10)
+        check('paired again while reporting', st and st['ok'] and st['stage'] == 'done')
+        check('available again', state_is(available=True, power='off'))
+        p.send('PowerOn', config=cfg, id='on')
+        d = hub_got(lambda d: d.get('id') == 'on')
+        check('PowerOn: ok', d and d['ok'] is True)
+        check('on soon after', state_is(available=True, power='on'))
+        dev['config']['host'] = '127.0.0.2'
+        with open(devs, 'w') as f:
+            f.write(json.dumps({'devices': [dev]}))
+        open(os.path.join(p.data, 'session-127.0.0.2'), 'w').write(open(sess).read())
+        check('a paired TV off the network: off, not a lost pairing', state_is(available=True, power='off'))
+        off = dict(cfg, host='127.0.0.2', mac='aa:bb:cc:dd:ee:ff')
+        p.send('PowerOff', config=off, host='127.0.0.2', id='offnet')
+        d = hub_got(lambda d: d.get('id') == 'offnet')
+        check('PowerOff of it: ok', d and d['ok'] is True)
+        p.send('HDMI 2', config=off, host='127.0.0.2', id='offhdmi')
+        d = hub_got(lambda d: d.get('id') == 'offhdmi')
+        check('an input of it: does not answer', d and d['ok'] is False and 'does not answer' in d['reason'])
 
         bad = [g for g in list(TV.published.queue) if g[0] == 'bad-topic']
         check('every publish on a topic the TV listens on', not bad and not TV.bad_topics)

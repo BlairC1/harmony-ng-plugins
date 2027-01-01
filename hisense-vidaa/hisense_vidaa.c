@@ -15,6 +15,7 @@
 #include "tls.h"
 #include "wol.h"
 #include <dirent.h>
+#include <sys/stat.h>
 #include <stdarg.h>
 
 #define ID "hisense-vidaa"
@@ -23,6 +24,21 @@
 #endif
 #define CONNECT_MS 2500
 #define REPLY_MS 3000
+/* A state poll of a TV that is off must not hold up a key for long */
+#define POLL_CONNECT_MS 600
+/* Device state for the Hub (stateSource "plugin"): how often a connected TV is asked, one that is
+ * off is looked for, and one that refuses the login is tried again. The Hub wants a report at
+ * least every 30 s and takes at most one per second. */
+#ifndef STATE_MS
+#define STATE_MS 10000
+#endif
+#ifndef STATE_OFF_MS
+#define STATE_OFF_MS 25000
+#endif
+#ifndef STATE_LOST_MS
+#define STATE_LOST_MS 60000
+#endif
+#define PAIR_MS 180000 /* a pairing left alone ends the polls for this long */
 #define KEEPALIVE_S 20
 #ifndef PING_IDLE_MS
 #define PING_IDLE_MS 15000
@@ -60,7 +76,9 @@ static char s_log[40][160];
 static int s_log_n;
 
 static void vlog(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static int s_quiet; /* a state poll runs: only what changed is logged, the log is in RAM */
 static void vlog(const char *fmt, ...) {
+    if (s_quiet) return;
     char line[160];
     va_list ap;
     va_start(ap, fmt);
@@ -255,10 +273,8 @@ static int device_certs(const char *obj) {
     return 1;
 }
 
-/* The certificate and key of the first device of this plugin in the Hub's devices.json. Saving a
- * device sends the plugin nothing, and a pairing request carries only the address: without this
- * the first pairing would need a command sent to the device before it. */
-static void certs_from_devices(void) {
+/* fn for the JSON text of each device in the Hub's devices.json, until it returns 1 */
+static void each_device(int (*fn)(const char *obj)) {
     FILE *f = fopen(VIDAA_DEVICES_JSON, "r");
     if (!f) return;
     fseek(f, 0, SEEK_END);
@@ -294,7 +310,7 @@ static void certs_from_devices(void) {
             if (*c == '}' && depth == 2 && dev) {
                 char keep = c[1];
                 c[1] = '\0';
-                int done = device_certs(dev);
+                int done = fn(dev);
                 c[1] = keep;
                 dev = NULL;
                 if (done) break;
@@ -304,6 +320,11 @@ static void certs_from_devices(void) {
     memset(text, 0, n);
     free(text);
 }
+
+/* The certificate and key of the first device of this plugin in devices.json. Saving a device
+ * sends the plugin nothing, and a pairing request carries only the address: without this the
+ * first pairing would need a command sent to the device before it. */
+static void certs_from_devices(void) { each_device(device_certs); }
 
 /* 0 when a client certificate and key are ready for the TLS handshake */
 static int certs_load(void) {
@@ -633,7 +654,7 @@ static int mq_subscribe(void) {
  * when it refused it, -1 when the TV did not answer, -2 when TLS failed. */
 static int open_session(const char *host, const char *client, const char *user, const char *pass) {
     tv_close();
-    int fd = plg_tcp_connect(host, VIDAA_PORT, CONNECT_MS);
+    int fd = plg_tcp_connect(host, VIDAA_PORT, s_quiet ? POLL_CONNECT_MS : CONNECT_MS);
     if (fd < 0) return -1;
     struct timeval tv = { .tv_sec = 5, .tv_usec = 0 };
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
@@ -848,10 +869,42 @@ static int refresh_tokens(const session_t *ss) {
     return pump(REPLY_MS, &s_ev.token) ? 0 : -1;
 }
 
+/* The TVs whose state this plugin reports, from devices.json, and whether each takes the Hub's
+ * login. `lost` stays until a login works again: a TV that is off cannot say. */
+#define MAX_TVS 4
+static struct tv_state { char id[48], host[64]; int lost, power; uint64_t next; } s_tvs[MAX_TVS];
+static int s_ntvs;
+static int s_tv_rc;            /* the last tv_connect or send of the command being handled */
+static uint64_t s_report_at;   /* the next report to the Hub, 0: now */
+
+/* What a login to host ended with: 0 taken, -2 refused or never paired */
+static void note_login(const char *host, int rc) {
+    for (int i = 0; i < s_ntvs; i++) {
+        struct tv_state *t = &s_tvs[i];
+        if (strcmp(t->host, host) != 0 || t->lost == (rc == -2)) continue;
+        t->lost = rc == -2;
+        int q = s_quiet;
+        s_quiet = 0;
+        if (t->lost) vlog("[-] " ID ": PAIRING LOST: %s does not accept the Hub: press Pair with TV in the device settings\n", host);
+        else vlog("[+] " ID ": %s accepts the Hub again\n", host);
+        s_quiet = q;
+        t->next = 0;
+        s_report_at = 0;
+    }
+}
+
+static int tv_login(const char *host);
+
 /* A session to host that takes commands. 0 when ready; -1 when the TV is off the network, -2 when
  * it refuses the Hub's login or was never paired (it may well be on). */
 static int tv_connect(const char *host) {
-    if (s_tv.up && strcmp(s_tv.host, host) == 0) return 0;
+    if (s_tv.up && strcmp(s_tv.host, host) == 0) return s_tv_rc = 0;
+    int rc = tv_login(host);
+    if (rc != -1) note_login(host, rc);
+    return s_tv_rc = rc;
+}
+
+static int tv_login(const char *host) {
     session_t ss;
     if (session_load(host, &ss) != 0) {
         vlog("[-] " ID ": %s is not paired yet: press Pair with TV in the device settings\n", host);
@@ -869,13 +922,14 @@ static int tv_connect(const char *host) {
         with_refresh = 1;
     }
     if (rc != 0) {
-        if (rc > 0) {
+        if (rc > 0 && rc != 3) {
             vlog("[-] " ID ": %s refused the Hub's tokens (code %d): pair again\n", host, rc);
         } else if (rc == -1) {
             vlog("[-] " ID ": %s does not answer (off, or network standby is off)\n", host);
         }
         memset(&ss, 0, sizeof(ss));
-        return rc > 0 ? -2 : -1;
+        /* 3 is "server unavailable"; another key than the pinned one is a TV that was reset */
+        return (rc > 0 && rc != 3) || (rc == -2 && s_tls_err == BR_ERR_X509_NOT_TRUSTED) ? -2 : -1;
     }
     vlog("[+] " ID ": connected to %s\n", host);
     if (with_refresh || (ss.access_until && now > ss.access_until - REFRESH_MARGIN_S)) {
@@ -888,7 +942,7 @@ static int tv_connect(const char *host) {
 
 /* -------------------------------------------------------------------------- pairing ---- */
 
-static struct { char host[64]; } s_pair;
+static struct { char host[64]; uint64_t at; } s_pair;
 
 static void pair_status(int ok, const char *action, const char *stage, const char *msg) {
     plg_status(ID, ok, action, stage, msg, "");
@@ -955,6 +1009,7 @@ static void start_pair(const char *host) {
     tv_publish("ui_service", "vidaa_app_connect", "{\"app_version\":2,\"connect_result\":0,\"device_type\":\"Mobile App\"}");
     pump(4000, &s_ev.pin_shown);
     snprintf(s_pair.host, sizeof(s_pair.host), "%s", host);
+    s_pair.at = plg_mono_ms();
     pair_status(1, "start", "need_pin", s_ev.pin_shown || !s_ev.connect_ack ? "Enter the 4-digit code shown on the TV"
                                        : "The TV took the request: enter the 4-digit code if it shows one");
 }
@@ -1005,6 +1060,7 @@ static void finish_pair(const char *pin) {
         return;
     }
     wol_learn(s_data, s_tv.host);
+    note_login(s_tv.host, 0);
     pair_status(1, "pin", "done", "Paired: the TV accepted the Hub");
 }
 
@@ -1075,6 +1131,7 @@ static int send_to(const char *host, const char *service, const char *action, co
         if (tv_connect(host) != 0) return -1;
         if (tv_publish(service, action, payload) == 0) return 0;
     }
+    s_tv_rc = -1;
     return -1;
 }
 
@@ -1191,6 +1248,7 @@ static void power(const char *host, const char *cmd, const char *mac) {
     if (rc != 0) {
         if (rc == -2) vlog("[-] " ID ": %s: the TV does not accept the Hub: press Pair with TV in the device settings\n", cmd);
         if (on) power_wol(host, mac); /* else off the network: already off */
+        if (rc == -1) s_tv_rc = 0;
         return;
     }
     s_power.on = on;
@@ -1430,7 +1488,10 @@ static void handle(const char *buf) {
             /* off the network: the power key can only mean on */
             char mac[32];
             plg_json_str(buf, "mac", mac, sizeof(mac));
-            if (wol_wake(s_data, m.host, mac, "", 0) == 0) vlog("[*] " ID ": %s is off the network: Wake-on-LAN sent\n", m.host);
+            if (wol_wake(s_data, m.host, mac, "", 0) == 0) {
+                vlog("[*] " ID ": %s is off the network: Wake-on-LAN sent\n", m.host);
+                if (s_tv_rc == -1) s_tv_rc = 0;
+            }
             else vlog("[-] " ID ": %s is off the network and its MAC is not known\n", m.host);
             return;
         }
@@ -1479,6 +1540,113 @@ static void handle(const char *buf) {
     } else {
         vlog("[-] " ID ": unknown command '%s'\n", cmd);
     }
+}
+
+/* A command, then the reply the Hub may wait for: a TV that refuses the login or does not answer
+ * is a failed step there, not silence */
+static void handle_reply(int fd, const char *buf) {
+    plg_msg_t m;
+    plg_parse(buf, &m);
+    s_tv_rc = 0;
+    handle(buf);
+    if (!m.id[0] || !m.command[0]) return;
+    plg_reply(fd, &m, s_tv_rc == 0, s_tv_rc == 0 ? NULL : s_tv_rc == -2 ? "TV pairing lost: press Pair with TV again"
+                                                                     : "the TV does not answer");
+    /* the TV may have switched: look at it soon */
+    if (!m.is_repeat && (strncmp(m.command, "Power", 5) == 0 || plg_prefix(m.command, "KEY_POWER"))) {
+        for (int i = 0; i < s_ntvs; i++) if (strcmp(s_tvs[i].host, m.host) == 0) s_tvs[i].next = plg_mono_ms() + 1500;
+    }
+}
+
+/* ---------------------------------------------------------------------- device state ---- */
+
+static struct tv_state s_found[MAX_TVS];
+static int s_nfound;
+
+static int copy_str(const char *obj, const char *key, char *out, size_t sz) {
+    size_t n;
+    const char *v = json_val(obj, key, &n);
+    if (!v || n < 3 || n - 2 >= sz || memchr(v, '\\', n)) return -1;
+    snprintf(out, sz, "%.*s", (int)(n - 2), v + 1);
+    return 0;
+}
+
+static int device_state_source(const char *obj) {
+    char v[48];
+    struct tv_state t = { .power = -1 };
+    if (copy_str(obj, "plugin", v, sizeof(v)) != 0 || strcmp(v, ID) != 0) return 0;
+    if (copy_str(obj, "stateSource", v, sizeof(v)) != 0 || strcmp(v, "plugin") != 0) return 0;
+    if (copy_str(obj, "id", t.id, sizeof(t.id)) != 0 || copy_str(obj, "host", t.host, sizeof(t.host)) != 0) return 0;
+    for (int i = 0; i < s_ntvs; i++) {
+        if (strcmp(s_tvs[i].id, t.id) == 0 && strcmp(s_tvs[i].host, t.host) == 0) t = s_tvs[i];
+    }
+    s_found[s_nfound++] = t;
+    return s_nfound == MAX_TVS;
+}
+
+/* The devices to report, read again when devices.json changed */
+static void tvs_load(void) {
+    static struct stat last;
+    struct stat st;
+    if (stat(VIDAA_DEVICES_JSON, &st) != 0) return;
+    if (st.st_mtime == last.st_mtime && st.st_size == last.st_size && st.st_ino == last.st_ino) return;
+    last = st;
+    s_nfound = 0;
+    each_device(device_state_source);
+    memcpy(s_tvs, s_found, sizeof(s_tvs));
+    if (s_nfound != s_ntvs) vlog("[*] " ID ": reporting the state of %d TV(s) to the Hub\n", s_nfound);
+    s_ntvs = s_nfound;
+    s_report_at = 0;
+}
+
+static void tv_poll(struct tv_state *t) {
+    s_quiet = 1;
+    int rc = tv_connect(t->host), p = -1;
+    if (rc == 0) {
+        p = power_state();
+        if (p < 0) tv_close(); /* a dead session: a new login next time */
+    }
+    s_quiet = 0;
+    if (rc == -1) p = 0; /* off the network: off */
+    if (p != t->power) s_report_at = 0;
+    t->power = rc == -2 ? -1 : p;
+    t->next = plg_mono_ms() + (rc == -2 ? STATE_LOST_MS : rc == -1 ? STATE_OFF_MS : STATE_MS);
+}
+
+/* Power of each TV to the Hub: on, or off (in standby or off the network). A TV that does not
+ * accept the Hub's login is not available, which is how the Hub and Home Assistant see that it
+ * has to be paired again. */
+static void state_report(int fd) {
+    static uint64_t session, seq, last;
+    uint64_t now = plg_mono_ms();
+    static uint64_t looked;
+    if (!looked || now - looked >= 2000) {
+        looked = now;
+        tvs_load();
+    }
+    if (!s_ntvs || s_power.active) return;
+    int pairing = s_pair.host[0] && now - s_pair.at < PAIR_MS; /* a poll would end its session */
+    for (int i = 0; i < s_ntvs && !pairing; i++) {
+        if (now < s_tvs[i].next) continue;
+        tv_poll(&s_tvs[i]);
+        break; /* one per round: keys go in between */
+    }
+    now = plg_mono_ms();
+    if (now < s_report_at || (last && now - last < 1100)) return;
+    for (int i = 0; i < s_ntvs; i++) if (!s_tvs[i].next) return; /* not looked at yet */
+    char states[1024];
+    size_t o = 0;
+    for (int i = 0; i < s_ntvs; i++) {
+        const struct tv_state *t = &s_tvs[i];
+        o += (size_t)snprintf(states + o, sizeof(states) - o, "%s{\"device\":\"%s\",\"available\":%s,\"power\":\"%s\"}",
+                              i ? "," : "[", t->id, t->lost ? "false" : "true",
+                              t->lost || t->power < 0 ? "unknown" : t->power ? "on" : "off");
+    }
+    snprintf(states + o, sizeof(states) - o, "]");
+    if (!session) session = (uint64_t)time(NULL) * 1000ULL;
+    last = now;
+    s_report_at = now + 15000;
+    plg_state_send(fd, ID, session, ++seq, states);
 }
 
 /* Every REFRESH_CHECK_MS: tokens of a paired TV that end soon are renewed while the TV answers,
@@ -1533,8 +1701,9 @@ int main(int argc, char **argv) {
         int pr = tls_pending(&s_tls) ? 1 : poll(pfd, 2, s_power.active ? 200 : 1000);
         if (pr < 0 && errno != EINTR) break;
         if (s_tls.fd >= 0 && (tls_pending(&s_tls) || (pfd[1].revents & (POLLIN | POLLHUP | POLLERR)))) pump(0, NULL);
-        if (pr > 0 && (pfd[0].revents & POLLIN) && plg_recv(fd, buf, sizeof(buf), 0) > 0) handle(buf);
+        if (pr > 0 && (pfd[0].revents & POLLIN) && plg_recv(fd, buf, sizeof(buf), 0) > 0) handle_reply(fd, buf);
         power_check();
+        state_report(fd);
         keepalive();
         if (plg_mono_ms() > next_refresh) {
             next_refresh = plg_mono_ms() + REFRESH_CHECK_MS;

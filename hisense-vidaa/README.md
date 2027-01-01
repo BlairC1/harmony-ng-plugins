@@ -87,6 +87,19 @@ vary by model) the TV keeps its broker running for a while after it is turned of
 the MAC set in the device, or the one the plugin learned while the TV was on. A wired TV wakes
 more reliably than one on Wi-Fi.
 
+## State, and a lost pairing
+
+A command the TV does not take is answered with `"ok": false` and the reason (`TV pairing lost: press
+Pair with TV again`, or that the TV does not answer), so an activity step counts as failed. With
+`"complete": "acked"` on the device's power steps the remote shows it too.
+
+Set **State** of the device to **Plugin** and the plugin also tells the Hub whether the TV is on. It
+asks a connected TV every 10 s and looks for one that is off every 25 s. Off the network counts as
+off. `available` is false only when the TV refuses the Hub's login or was never paired, and stays so
+until a login works again. In Home Assistant the TV's power switch is then `unknown`: a
+notification on that (for a few minutes, as it also happens while the Hub restarts) says when
+to pair again. With this on, a `Disconnect` lasts only until the next look at the TV.
+
 ## Notes
 
 - The plugin keeps one session open while the TV answers (an MQTT ping every 15 s when idle) and
@@ -100,5 +113,5 @@ more reliably than one on Wi-Fi.
 
 `test_hisense_vidaa.c` checks the login against values captured from the VIDAA app and the PEM
 decoding; `test_fake_vidaa.py` runs the plugin against a fake TV (MQTT over mutual TLS: code
-pairing, tokens and their refresh, keys and holds, power, inputs, apps, reconnects). Both run in
+pairing, tokens and their refresh, keys and holds, power, inputs, apps, reconnects, a lost pairing). Both run in
 `scripts/run_host_tests.sh`.

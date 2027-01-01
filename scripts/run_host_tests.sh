@@ -88,7 +88,7 @@ gcc -Wall -Werror -Wno-unused-function -I"$BEARSSL_DIR/inc" -I"$ROOT/common" "$R
 
 build_tv apple-tv apple_tv.c test_fake_apple_tv.py
 build_tv sony-bravia sony_bravia.c test_fake_bravia.py -DBRAVIA_PORT=18080
-build_tv hisense-vidaa hisense_vidaa.c test_fake_vidaa.py -DPING_IDLE_MS=1500 -DPOWER_CHECK_MS=700 -DHUB_API_PORT=18089 \
+build_tv hisense-vidaa hisense_vidaa.c test_fake_vidaa.py -DPING_IDLE_MS=1500 -DPOWER_CHECK_MS=700 -DSTATE_MS=1000 -DSTATE_OFF_MS=1000 -DSTATE_LOST_MS=1500 -DHUB_API_PORT=18089 \
     -DVIDAA_DEVICES_JSON="\"$WORK/hisense-vidaa_e2e/devices.json\""
 build_tv fire-tv fire_tv.c test_fake_fire_tv.py -DTV_PORT=18080 -DDIAL_PORT=18009 -DWAKE_WAIT_MS=1500
 echo "[*] android-adb self-check"
