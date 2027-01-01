@@ -93,9 +93,9 @@ A command the TV does not take is answered with `"ok": false` and the reason (`T
 Pair with TV again`, or that the TV does not answer), so an activity step counts as failed. With
 `"complete": "acked"` on the device's power steps the remote shows it too.
 
-Set **State** of the device to **Plugin** and the plugin also tells the Hub whether the TV is on. It
-asks a connected TV every 10 s and looks for one that is off every 25 s. Off the network counts as
-off. `available` is false only when the TV refuses the Hub's login or was never paired, and stays so
+Set **State** of the device to **Plugin** and the plugin also tells the Hub whether the TV is on. A
+TV that is on tells the plugin when it goes to standby; beyond that it is asked once a minute, and
+one that is off is looked for every 25 s. Off the network counts as off. `available` is false only when the TV refuses the Hub's login or was never paired, and stays so
 until a login works again. In Home Assistant the TV's power switch is then `unknown`: a
 notification on that (for a few minutes, as it also happens while the Hub restarts) says when
 to pair again. With this on, a `Disconnect` lasts only until the next look at the TV.

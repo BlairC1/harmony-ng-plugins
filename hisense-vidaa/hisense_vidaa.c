@@ -26,11 +26,14 @@
 #define REPLY_MS 3000
 /* A state poll of a TV that is off must not hold up a key for long */
 #define POLL_CONNECT_MS 600
-/* Device state for the Hub (stateSource "plugin"): how often a connected TV is asked, one that is
- * off is looked for, and one that refuses the login is tried again. The Hub wants a report at
- * least every 30 s and takes at most one per second. */
+/* Device state for the Hub (stateSource "plugin"). A connected TV announces standby and drops the
+ * connection when it goes, so it is asked at once then (poll_soon) and otherwise only now and then.
+ * One that is off is looked for with a TCP connect, and one that refuses the login is tried again. */
 #ifndef STATE_MS
-#define STATE_MS 10000
+#define STATE_MS 60000
+#endif
+#ifndef STATE_GAP_MS
+#define STATE_GAP_MS 10000 /* between two looks that an event asked for */
 #endif
 #ifndef STATE_OFF_MS
 #define STATE_OFF_MS 25000
@@ -552,6 +555,23 @@ static void seen_list(char *out, size_t sz) {
     }
 }
 
+/* The TVs whose state this plugin reports, from devices.json, and whether each takes the Hub's
+ * login. `lost` stays until a login works again: a TV that is off cannot say. */
+#define MAX_TVS 4
+static struct tv_state { char id[48], host[64]; int lost, power; uint64_t last, next; } s_tvs[MAX_TVS];
+static int s_ntvs;
+
+/* Something happened at the TV: look at its state in after_ms, but not within gap_ms of the last look */
+static void poll_soon(const char *host, int after_ms, int gap_ms) {
+    for (int i = 0; i < s_ntvs; i++) {
+        struct tv_state *t = &s_tvs[i];
+        if (strcmp(t->host, host) != 0 || t->lost) continue;
+        uint64_t at = plg_mono_ms() + (uint64_t)after_ms;
+        if (t->last && at < t->last + (uint64_t)gap_ms) at = t->last + (uint64_t)gap_ms;
+        if (at < t->next) t->next = at;
+    }
+}
+
 static void on_publish(void) {
     const char *t = s_topic, *p = s_payload;
     snprintf(s_seen[s_seen_n++ % 8], sizeof(s_seen[0]), "%s", t);
@@ -582,6 +602,11 @@ static void on_publish(void) {
     } else if (ends_with(t, "/platform_service/actions/tvsleep")) {
         vlog("[*] " ID ": %s announced standby\n", s_tv.host);
         s_ev.sleep_seen = 1;
+        poll_soon(s_tv.host, 1000, 0);
+    } else if (ends_with(t, "/broadcast/ui_service/state")) {
+        for (int i = 0; i < s_ntvs; i++) { /* something is on the screen of a TV that was off */
+            if (s_tvs[i].power != 1 && strcmp(s_tvs[i].host, s_tv.host) == 0) poll_soon(s_tv.host, 1000, STATE_GAP_MS);
+        }
     }
 }
 
@@ -603,6 +628,7 @@ static int pump(int wait_ms, const volatile int *flag) {
         int type = mq_read();
         if (type < 0) {
             if (s_tv.up) vlog("[*] " ID ": %s closed the connection\n", s_tv.host);
+            if (s_tv.up) poll_soon(s_tv.host, 1000, STATE_GAP_MS);
             tv_close();
             return flag ? *flag : 0;
         }
@@ -869,11 +895,6 @@ static int refresh_tokens(const session_t *ss) {
     return pump(REPLY_MS, &s_ev.token) ? 0 : -1;
 }
 
-/* The TVs whose state this plugin reports, from devices.json, and whether each takes the Hub's
- * login. `lost` stays until a login works again: a TV that is off cannot say. */
-#define MAX_TVS 4
-static struct tv_state { char id[48], host[64]; int lost, power; uint64_t next; } s_tvs[MAX_TVS];
-static int s_ntvs;
 static int s_tv_rc;            /* the last tv_connect or send of the command being handled */
 static uint64_t s_report_at;   /* the next report to the Hub, 0: now */
 
@@ -1554,7 +1575,7 @@ static void handle_reply(int fd, const char *buf) {
                                                                      : "the TV does not answer");
     /* the TV may have switched: look at it soon */
     if (!m.is_repeat && (strncmp(m.command, "Power", 5) == 0 || plg_prefix(m.command, "KEY_POWER"))) {
-        for (int i = 0; i < s_ntvs; i++) if (strcmp(s_tvs[i].host, m.host) == 0) s_tvs[i].next = plg_mono_ms() + 1500;
+        poll_soon(m.host, 1500, 0);
     }
 }
 
@@ -1610,7 +1631,8 @@ static void tv_poll(struct tv_state *t) {
     if (rc == -1) p = 0; /* off the network: off */
     if (p != t->power) s_report_at = 0;
     t->power = rc == -2 ? -1 : p;
-    t->next = plg_mono_ms() + (rc == -2 ? STATE_LOST_MS : rc == -1 ? STATE_OFF_MS : STATE_MS);
+    t->last = plg_mono_ms();
+    t->next = t->last + (rc == -2 ? STATE_LOST_MS : rc == -1 ? STATE_OFF_MS : STATE_MS);
 }
 
 /* Power of each TV to the Hub: on, or off (in standby or off the network). A TV that does not
@@ -1678,6 +1700,7 @@ static void keepalive(void) {
     uint64_t now = plg_mono_ms();
     if (s_tv.ping_ms && now - s_tv.ping_ms > PING_WAIT_MS) {
         vlog("[*] " ID ": %s stopped answering\n", s_tv.host);
+        poll_soon(s_tv.host, 1000, STATE_GAP_MS);
         tv_close();
     } else if (!s_tv.ping_ms && now - s_tv.last_tx > PING_IDLE_MS && now - s_tv.last_rx > PING_IDLE_MS) {
         if (mq_send(0xC0, NULL, 0) == 0) s_tv.ping_ms = now;

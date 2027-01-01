@@ -533,7 +533,15 @@ def main():
         TV.on = True
         check('TV on', state_is(available=True, power='on'))
         TV.on = False
-        check('TV in standby: off, still available', state_is(available=True, power='off'))
+        with open(p.log_path) as f:
+            n_sleep = f.read().count('announced standby')
+        for c in list(TV.conns):
+            try:
+                publish(c, '/remoteapp/mobile/broadcast/platform_service/actions/tvsleep', '')
+            except OSError:
+                pass
+        check('the TV announces standby', wait_for(lambda: open(p.log_path).read().count('announced standby') > n_sleep))
+        check('TV in standby: off within seconds, still available', state_is(available=True, power='off'))
         good = TV.tokens
         TV.tokens = {'access': 'other', 'refresh': 'other'}
         for c in list(TV.conns):
